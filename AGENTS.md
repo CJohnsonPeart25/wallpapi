@@ -91,9 +91,9 @@ Design intent no test can hold. Numbers are stable and never reused, because ADR
   rest is used (ADR 0020). Any other API caller shares the refill's limiter. Image hosts have no published
   limit; throttle them modestly.
 - No API key: purity is fixed to SFW.
-- `create_app(modules, refill=True)` starts the three background loops (`compose.background_loops`), off by
+- `create_app(modules, refill=True)` starts the four background loops (`compose.background_loops`), off by
   default so no test starts one. `build_app` in `main.py` is the only caller that turns it on, and is
-  untested: lose that line and nothing fills.
+  untested: lose that line and nothing fills, and nothing rotates.
 
 ## Deferred decisions
 

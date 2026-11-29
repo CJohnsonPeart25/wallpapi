@@ -1,6 +1,6 @@
 # wallpapi
 
-A personal tool for finding wallpapers you actually like. It shows batches and line-ups of Wallhaven images, learns your taste from what you judge, and downloads the ones you love into a folder Windows rotates through. It never touches the desktop itself.
+A personal tool for finding wallpapers you actually like. It shows batches and line-ups of Wallhaven images, learns your taste from what you judge, and downloads the ones you love into a folder, from which it rotates them through every monitor's wallpaper itself.
 
 ## Language
 
@@ -273,7 +273,7 @@ _Avoid_: deficit, underfill, fallback
 ### Output
 
 **Library**:
-The output folder of favourites, written one way only. Windows' own personalisation settings handle rotation from it. wallpapi never lists it and never reads a file back out of it; the one thing it ever asks the folder is whether a path it recorded itself is still there, and it asks that only when the favourites are downloaded. Everything wallpapi writes into it is named for its wallpaper — a Wallhaven ID and one short extension — and nothing outside it is ever written or deleted, whatever a recorded path says.
+The output folder of favourites, written one way only, and what the rotation shows. wallpapi never lists it and never opens a file in it; the one thing it ever asks the folder is whether a path it recorded itself is still there, when the favourites are downloaded and when the rotation looks for the next available favourite. The desktop is handed the path and reads the file itself. Everything wallpapi writes into it is named for its wallpaper — a Wallhaven ID and one short extension — and nothing outside it is ever written or deleted, whatever a recorded path says.
 _Avoid_: downloads, collection, gallery, output dir
 
 **Confinement**:
@@ -281,7 +281,7 @@ The guarantee that the only folder wallpapi can write into or delete from is the
 _Avoid_: sandbox, jail, validation, sanitising
 
 **Favourite download**:
-Writing a library file for every favourite that has not got one, on demand rather than at submission. The one-way half of library reconciliation, and the only place wallpapi looks at the folder: a favourite counts as missing its file when there is no recorded path, when the recorded path is not on the disk, or when it no longer resolves inside the library folder. It never deletes, so it is the repair for a library deleted in Explorer, moved, or arriving on a new machine with the evidence log.
+Writing a library file for every favourite that has not got one, on demand rather than at submission. The one-way half of library reconciliation, and the only writer that looks at the folder: a favourite counts as missing its file when there is no recorded path, when the recorded path is not on the disk, or when it no longer resolves inside the library folder. It never deletes, so it is the repair for a library deleted in Explorer, moved, or arriving on a new machine with the evidence log.
 _Avoid_: sync, restore, rebuild, repair
 
 **Library reconciliation**:
@@ -295,6 +295,40 @@ _Avoid_: image cache, thumbs, local store, static files
 **Core service**:
 Legacy term. It was the single interface between the UI and everything else until 2026-10-03, and is now the modules, `compose.py` and `workflows.py`; the heading stays so the ADRs that name it still resolve.
 _Avoid_: engine, manager, API, backend
+
+### The desktop
+
+**Desktop**:
+The operating system's wallpaper, as wallpapi sees it: the displays attached, one fit mode for all of them, and a file shown on each. wallpapi sets it, and leaves the last wallpapers in place when it stops.
+_Avoid_: wallpaper setter, OS, shell
+
+**Display**:
+One attached monitor, known by an id that survives a reboot, with its position and size on the desktop. Not a screen, which is where a judgement is asked.
+_Avoid_: screen, monitor, output
+
+**Rotation**:
+Showing the favourites on every display in turn, each display changing every interval.
+_Avoid_: slideshow, cycle, playlist
+
+**Mode**:
+How a display's ring is ordered. Date added is the first; the ring is rebuilt in its mode whenever the display changes.
+_Avoid_: order, sort, strategy
+
+**Ring**:
+The available favourites in a display's mode, walked one way round from the picture it shows and wrapping from the last to the first. Never stored.
+_Avoid_: playlist, queue, list
+
+**Date added**:
+The mode that orders favourites by when each became one: the time of the judgement that decides it, oldest first. Favourites made by one judgement fall in wallpaper order.
+_Avoid_: order (an instrument), chronological, newest
+
+**Available**:
+Of a favourite: its recorded library file is on the disk, so a display can show it. The rotation passes over one that is not.
+_Avoid_: downloaded, present, valid
+
+**Tick**:
+The one moment, about every second, at which the rotation changes every display whose next change has come, all together.
+_Avoid_: timer, poll, interval
 
 ### Configuration
 
