@@ -435,7 +435,7 @@ def test_the_settings_page_has_a_row_per_shape_ruled_apart_and_a_remove_button_o
     assert re.findall(r'data-shape-remove="(\d+)"', two) == ["1", "2"]
     assert two.count("data-shape-new") == 1
     for page, rows in ((alone, 1), (two, 2)):
-        shape_rows = page[page.index('data-shape-row="1"') : page.index("data-shape-new")]
+        shape_rows = page[page.index("<h2>Shapes</h2>") : page.index("data-shape-new")]
         assert shape_rows.count("<hr") == rows - 1
     assert "<hr" in two[two.index('data-shape-row="1"') : two.index('data-shape-row="2"')]
 
