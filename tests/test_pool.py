@@ -1354,6 +1354,28 @@ def test_changing_the_filters_prunes_the_pool_in_the_same_save(db_path: Path) ->
     assert [w.id for w in pool.members(harness.connect())] == ["huge"]
 
 
+@pytest.mark.parametrize("change", ["edit the default", "add a larger one and remove the default"])
+def test_editing_or_removing_a_shape_prunes_the_pool_in_the_same_save(db_path: Path, change: str) -> None:
+    """A **Shape** saved or removed from its own form prunes as the settings save does: what no listed
+    **Shape** admits any more leaves at once."""
+    harness = make_harness(
+        db_path,
+        catalogue=(wallpaper("modest", width=2560, height=1440), wallpaper("huge", width=3840, height=2160)),
+    )
+    default = settings.shape_key(settings.DEFAULT_SHAPES[0])
+    ratios = ",".join(DEFAULT_ALLOWED_RATIOS)
+    assert [w.id for w in pool.members(harness.connect())] == ["modest", "huge"]
+
+    if change == "edit the default":
+        workflows.save_shape(harness.modules, default, ratios=ratios, min_width=3840, min_height=2160)
+    else:
+        workflows.save_shape(harness.modules, "", ratios=ratios, min_width=3840, min_height=2160)
+        assert [w.id for w in pool.members(harness.connect())] == ["modest", "huge"]
+        workflows.remove_shape(harness.modules, default)
+
+    assert [w.id for w in pool.members(harness.connect())] == ["huge"]
+
+
 # -- the workflow: a Pool reset ------------------------------------------------------------------------
 
 

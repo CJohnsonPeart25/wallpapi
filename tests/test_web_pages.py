@@ -417,6 +417,24 @@ def test_the_switcher_offers_every_mix_with_its_percentages_and_marks_the_active
     assert 'data-mix-active="explore"' in page
 
 
+def test_the_settings_page_has_a_row_per_shape_and_a_remove_button_only_when_there_are_two(
+    db_path: Path,
+) -> None:
+    """Each **Shape** is a form of its own, and the last one offers no removal, which would be refused."""
+    harness = make_harness(db_path)
+
+    with serving(harness) as client:
+        alone = client.get("/settings").text
+        workflows.save_shape(harness.modules, "", ratios="9x16", min_width=1440, min_height=2560)
+        two = client.get("/settings").text
+
+    assert re.findall(r'data-shape-row="(\d+)"', alone) == ["1"]
+    assert "data-shape-remove" not in alone
+    assert re.findall(r'data-shape-row="(\d+)"', two) == ["1", "2"]
+    assert re.findall(r'data-shape-remove="(\d+)"', two) == ["1", "2"]
+    assert two.count("data-shape-new") == 1
+
+
 def test_the_settings_templates_spell_no_setting_and_no_mix_or_shape_field() -> None:
     """Adding a setting, a **Mix** field or a **Shape** field is a change to `settings.py` alone. A setting's
     key is a word of its own; a form field is an ordinary word too ("name" is also an attribute), so for
