@@ -8,7 +8,8 @@ Accepted. Partly supersedes ADR 0005: its "every **Favourite** gets a turn befor
 "a like: walk picks one **Favourite** at a time" paragraph. A like: walk is now about one subject, a
 **Favourite** or a **Like**, and turns go by group. The strict random/like alternation, the three-page cap,
 the `relevance` sort, the like: walk keeping its place at target, failure handling and `source = 'like'`
-stand as ADR 0005 has them.
+stand as ADR 0005 has them. ADR 0032 builds on it: a like: search carries every walkable **Shape** at once,
+and these turns stand.
 
 ## Context
 

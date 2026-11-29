@@ -23,11 +23,15 @@ The wallpapers fetched and stored locally that passed the filters, have never be
 _Avoid_: cache, candidates, queue
 
 **Filters**:
-The hard rules a wallpaper must satisfy before it enters the pool: minimum resolution, allowed ratios, SFW only, and minimum Wallhaven favourites. Distinct from scoring — filters exclude outright, scores only rank. Checked locally on the way in, whether or not the search already asked for them.
+The hard rules a wallpaper must satisfy before it enters the pool: fitting any one of the shapes, SFW only, and minimum Wallhaven favourites. Distinct from scoring — filters exclude outright, scores only rank. Checked locally on the way in, whether or not the search already asked for them.
 _Avoid_: criteria, constraints, preferences
 
+**Shape**:
+A kind of wallpaper the pool holds: a set of Wallhaven ratios with a minimum width and height, such as landscape 16x9, 16x10 and 21x9 at 2560x1440, or portrait 9x16 at 1440x2560. The filters list one or more, and a wallpaper fitting two counts for the first listed. Each is searched for in turn and has an even share of the pool target size.
+_Avoid_: format, orientation, resolution, aspect, profile
+
 **Refill**:
-The background work that keeps the pool stocked: Wallhaven searches, filtered, at up to the API budget while the pool is below its target size. A thread, started with the app and stopped with it, and the only thing in wallpapi that searches Wallhaven.
+The background work that keeps the pool stocked: Wallhaven searches, filtered, at up to the API budget while the pool is below its target size, each shape below its share searched for in turn. A thread, started with the app and stopped with it, and the only thing in wallpapi that searches Wallhaven.
 _Avoid_: fetcher, crawler, scraper, sync
 
 **Refill strategy**:
@@ -35,11 +39,11 @@ Which search a refill step makes, and so how a pool member got there: random, or
 _Avoid_: mode, channel, feed, phase
 
 **Lookalike search**:
-A search for the wallpapers Wallhaven considers similar to one favourite or like; turns go by groups of similar subjects, so each taste is asked about in turn however many favourites and likes it holds. The refill strategy that grows the banger zone, as against the random one that stocks the unknown zone. Wallhaven spells it `like:` and its results are few, so a walk through them is capped.
+A search for the wallpapers Wallhaven considers similar to one favourite or like; turns go by groups of similar subjects, so each taste is asked about in turn however many favourites and likes it holds. The refill strategy that grows the banger zone, as against the random one that stocks the unknown zone. Wallhaven spells it `like:` and its results are few, so a walk through them is capped. One search asks for every shape still being searched for at once.
 _Avoid_: similar search, related, recommendations, more like this
 
 **Pool target size**:
-How many wallpapers the refill keeps waiting in the pool. Below it the refill spends its whole budget; at or above it the refill idles. Every submitted batch takes the pool below it again, so the pool is a stream rather than a backlog, and 500 by default is enough to draw from while keeping every whole-pool calculation cheap. Lowering it never trims the pool: one above target drains as batches are submitted, and a pool reset is how to start again at the lower size. A setting.
+How many wallpapers the refill keeps waiting in the pool, shared evenly between the shapes. Below it the refill spends its whole budget on the shapes below their share; at or above it, or when no shape below its share has anything left to find, the refill idles. Every submitted batch takes the pool below it again, so the pool is a stream rather than a backlog, and 500 by default is enough to draw from while keeping every whole-pool calculation cheap. Lowering it never trims the pool: one above target drains as batches are submitted, and a pool reset is how to start again at the lower size. A setting.
 _Avoid_: quota, capacity, limit, threshold
 
 **Pool reset**:
@@ -51,7 +55,7 @@ How many Wallhaven API calls a minute the refill may make: 35 by default, never 
 _Avoid_: rate limit, quota, throttle
 
 **Walk**:
-One continuous sweep of search pages for one refill strategy. A random walk carries the seed Wallhaven returned so its pages do not repeat each other, and ends when the pool reaches its target or a page comes back empty; the next one starts from a fresh seed. A lookalike walk is about one subject, a favourite or like, and ends at an empty page or its page cap, after which the next group has its turn. The two walks keep their places separately.
+One continuous sweep of search pages for one refill strategy. A random walk is for one shape and carries the seed Wallhaven returned so its pages do not repeat each other. It ends when its shape reaches its share, and the next starts from a fresh seed; or when a page comes back empty, and then Wallhaven has no more of that shape, which is not searched for again until it is edited, the pool is reset from the settings page, or wallpapi restarts. A lookalike walk is about one subject, a favourite or like, and ends at an empty page or its page cap, after which the next group has its turn. The two walks keep their places separately.
 _Avoid_: crawl, scan, sweep, pass
 
 **Batch**:
