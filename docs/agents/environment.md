@@ -11,9 +11,10 @@ reports it.
   its output; the summary marks the failed check. One test: `uv run pytest tests/<file>.py::<name>`.
 - The hooks install on a clone's first `uv run lefthook ...` (or `uv run lefthook install`) and every worktree
   shares them. Never skip them (`--no-verify`, `LEFTHOOK=0`); fix what they report.
-- Some tests skip by platform, and any other skip is a fault. Windows: "3 skipped", the symlink tests
-  (Windows refuses symlinks without Developer Mode). Linux: "4 skipped", the three junction tests and the
-  case-insensitive path test, both Windows-only.
+- Some tests skip by platform, and any other skip is a fault. Windows: "3 skipped" on an account without
+  Developer Mode, the symlink tests (Windows refuses symlinks without it); none on the CI job, whose account
+  may make symlinks. Linux: "4 skipped", the three junction tests and the case-insensitive path test, both
+  Windows-only.
 - Write and edit files with the harness's file tools, never shell heredocs: quotes inside them break the shell
   on Windows. On Linux a throwaway script piped to `uv run python -` as a heredoc works.
 - Lines stop at 110 columns. `ruff format` wraps code but not docstrings, comments or long strings, so wrap
