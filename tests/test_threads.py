@@ -1,4 +1,4 @@
-"""The three background threads: they start with the app, run their loop, and stop when told.
+"""The four background threads: they start with the app, run their loop, and stop when told.
 
 What the loops *decide* belongs to their modules (the pool's refill, the similarity upkeep, the **Thumbnail
 cache**'s downloader), which the other tests drive by hand. What is left here is what a fake cannot stand in
@@ -16,10 +16,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import SOURCE, Harness, make_harness
+from tests.conftest import SOURCE, Harness, judge, make_harness
 from tests.fakes import catalogue_of
-from wallpapi import compose, pool, similarity, thumbnails, workflows
+from wallpapi import compose, pool, rotation, similarity, thumbnails, workflows
 from wallpapi.background import BackgroundLoop
+from wallpapi.desktop import Display
+from wallpapi.model import Verdict
 from wallpapi.pool import JOIN_TIMEOUT
 from wallpapi.similarity import CAUGHT_UP
 from wallpapi.web.app import create_app
@@ -125,6 +127,7 @@ def test_without_the_refill_flag_no_downloader_starts(db_path: Path) -> None:
     with TestClient(app) as client:
         client.get("/batch")
         assert not _running(thumbnails.THREAD_NAME)
+        assert not _running(rotation.THREAD_NAME)
 
     assert harness.wallhaven.thumbnail_fetches == []
 
@@ -148,7 +151,9 @@ def test_a_stop_during_a_fetch_ends_the_downloader_once_the_fetch_returns(db_pat
     assert len(harness.wallhaven.thumbnail_fetches) == 1
 
 
-@pytest.mark.parametrize("name", [pool.THREAD_NAME, similarity.THREAD_NAME, thumbnails.THREAD_NAME])
+@pytest.mark.parametrize(
+    "name", [pool.THREAD_NAME, similarity.THREAD_NAME, thumbnails.THREAD_NAME, rotation.THREAD_NAME]
+)
 def test_starting_and_stopping_twice_is_harmless(name: str, db_path: Path) -> None:
     """A stop without a start, and a second stop, must not raise: shutdown paths get run twice."""
     harness = make_harness(db_path, fill_pool=0)
@@ -162,6 +167,28 @@ def test_starting_and_stopping_twice_is_harmless(name: str, db_path: Path) -> No
     thread.stop()
 
     assert not _running(name)
+
+
+def test_the_rotation_ticks_on_its_own_thread_until_stopped_and_shows_nothing_after(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """The rotation's loop on its thread: it waits on the fake **Desktop**'s event, never a sleep, bounded."""
+    display = Display("DISPLAY#ONE", x=0, y=0, width=1920, height=1080)
+    harness = make_harness(db_path, displays=(display,))
+    workflows.save_settings(harness.modules, library_path=str(tmp_path / "Library"))
+    judge(harness, wp0001=Verdict.FAVOURITE)
+    (written,) = harness.library.written
+    written.destination.parent.mkdir(parents=True)
+    written.destination.write_bytes(b"jpeg")
+    loop = _loop_named(harness, rotation.THREAD_NAME)
+
+    loop.start()
+    shown = harness.desktop.shown_any.wait(rotation.TICK_SECONDS + rotation.JOIN_TIMEOUT)
+    loop.stop()
+
+    assert shown
+    assert not _running(rotation.THREAD_NAME)
+    assert harness.desktop.shown == [(display.id, written.destination)]
 
 
 def test_the_lifespan_starts_the_loops_in_order_and_stops_them_in_reverse(
@@ -190,6 +217,8 @@ def test_the_lifespan_starts_the_loops_in_order_and_stops_them_in_reverse(
         ("start", pool.THREAD_NAME),
         ("start", similarity.THREAD_NAME),
         ("start", thumbnails.THREAD_NAME),
+        ("start", rotation.THREAD_NAME),
+        ("stop", rotation.THREAD_NAME),
         ("stop", thumbnails.THREAD_NAME),
         ("stop", similarity.THREAD_NAME),
         ("stop", pool.THREAD_NAME),

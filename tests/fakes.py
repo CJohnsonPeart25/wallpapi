@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from wallpapi.desktop import DesktopError, Display, FitMode
 from wallpapi.model import Wallpaper
 from wallpapi.pool import LIKE_QUERY_PREFIX
 from wallpapi.wallhaven import RateLimited, SearchPage
@@ -329,3 +330,34 @@ class FakeClock:
     def advance(self, seconds: float) -> None:
         self._now += dt.timedelta(seconds=seconds)
         self._monotonic += seconds
+
+
+class FakeDesktop:
+    """A **Desktop** that reports the **Displays** a test attaches and records what it is asked to do.
+
+    `failing` names **Displays** whose show raises `DesktopError`, as a refused COM call does. `shown_any` is
+    set on every show, for the one test that waits on the rotation's thread.
+    """
+
+    def __init__(self, *displays: Display) -> None:
+        self.attached = list(displays)
+        self.shown: list[tuple[str, Path]] = []
+        self.fit_modes: list[FitMode] = []
+        self.failing: set[str] = set()
+        self.shown_any = threading.Event()
+
+    def displays(self) -> tuple[Display, ...]:
+        return tuple(self.attached)
+
+    def set_fit_mode(self, mode: FitMode) -> None:
+        self.fit_modes.append(mode)
+
+    def show(self, display_id: str, path: Path) -> None:
+        if display_id in self.failing:
+            raise DesktopError(f"refused to show {path} on {display_id}")
+        self.shown.append((display_id, path))
+        self.shown_any.set()
+
+    def shown_on(self, display_id: str) -> list[str]:
+        """The file names shown on one **Display**, in order."""
+        return [path.name for shown_id, path in self.shown if shown_id == display_id]
