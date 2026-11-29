@@ -153,3 +153,56 @@ and Electron's macOS auto-update needs signing outright.
    the seed comes from the clock or the system's random source rather than a fixed value; tests pass a fixed
    one. Random reshuffles each lap and each boot, keeping a seed and a step count per Display (proposed in
    round 5, not objected to). Stability under a change is not a requirement.
+
+## Review of the draft
+
+Received 2026-11-29, items numbered 2 to 8 as given. Applied to the spec at once, being no decision of
+Cameron's: 4 (the mixed-shape grid is its own ticket, prototype first), 5 (Favourites and date added read
+through the one resolution fragment, ADR 0030), 7 (two file names per Display used in turn; the contract test
+checks a second show) and the Shapes ADR half of 3. Answered without a change: 6, each Display's own
+interval, is not drift; Cameron's round 1 answer made each Display separate, and round 2's question 2
+("every mode except static has its own interval, Next and Pause on each Display") was accepted.
+
+## Round 6
+
+Asked 2026-11-29, from the review: the first run (2), a Shape whose stock runs dry (3) and where the
+Windows contract test runs (8). Answered the same day.
+
+1. **First run.** Not commented on, so taken as accepted (Cameron's habit: comment only on what changes);
+   to confirm in round 7's message.
+2. **A Shape that runs dry.** Misread as being about the rings: Cameron confirmed each Display (or rather
+   its ratio setting) has its own computed loop for each mode except static, and a 10-image loop on one
+   Display beside a 200-image loop on another is fine. That matches the spec. The question, about the
+   Refill's Pool target, is asked again in plainer words in round 7.
+3. **Where the Windows contract test runs.** Cameron has not run Windows CI from GitHub and does not know
+   how it would be a check. Explained and asked again in round 7.
+
+Raised by Cameron:
+
+- **A shared tick after all.** The rotation can tick every second or so, with each Display's interval a
+  length on that one clock, not sub-second: with 10 seconds, 30 seconds and a minute, all three change
+  together once a minute (the lowest common multiple) and the first also changes on its own. Shared tick,
+  different Display lengths. Taken to round 7 for the details.
+- **Why prepare images at all?** Cameron asked whether wallpapi could simply change the set wallpaper and
+  control the OS's own setting, as he assumed Wallpaper Engine and other apps do. Taken to round 7.
+
+## Round 7
+
+Asked and answered 2026-11-29.
+
+1. **Next and the shared tick.** Decided, against the recommendation: "shared tick" means only that changes
+   due at the same moment happen together; Displays need not stay aligned. Next or Pause on a Display
+   changes the tick its next change is scheduled at.
+2. **Prepare images, or hand the OS the file?** Decided: one fit mode, a wallpapi setting the user picks,
+   used for every Display and every image that does not match its Display. So wallpapi hands the OS the
+   Library file, with no preparation; review item 7's two file names go with it.
+3. **The Pool when a Shape runs dry.** Decided as recommended: the even split is a ceiling, the unfilled
+   share goes to the other Shapes, and a Shape whose search comes back empty rests until the next day or
+   until its Filters change; Settings shows each Shape's stock.
+4. **Windows checks in GitHub.** Decided as recommended: a Windows CI job for the build and the suite; the
+   Desktop contract test opt-in by an environment variable, run by hand before each release.
+
+Round 6's first run stands as recommended, not commented on. The review's item 1 was asked after twice and
+not given; the spec goes ahead without it.
+
+The design tree is empty. The spec was rewritten whole to fold in rounds 6 and 7 and the review.
