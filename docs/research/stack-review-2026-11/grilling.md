@@ -206,3 +206,11 @@ Round 6's first run stands as recommended, not commented on. The review's item 1
 not given; the spec goes ahead without it.
 
 The design tree is empty. The spec was rewritten whole to fold in rounds 6 and 7 and the review.
+
+## Tickets
+
+Sliced with `to-tickets` on 2026-11-29 into 17 children of `wallpapi-vjs`, `wallpapi-vjs.1` to `.17`,
+published with native blocking edges and `ready-for-agent`. One decision came up in the slicing, not in the
+spec: **"show on Display" on a linked Display unlinks that one Display** and sets it to static, leaving the
+others as they were (Cameron, 2026-11-29). It is recorded in `wallpapi-vjs.4`; the parent bead and the spec
+were left unchanged, as `to-tickets` asks.
