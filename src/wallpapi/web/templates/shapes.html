@@ -6,7 +6,7 @@
   count, so the whole page comes back rather than a fragment that would leave that count stale.
 
   Each row is its own <form>, laid out as a Pico grid so it stacks on a narrow screen rather than
-  overflowing as a table would. A row posts its Shape back as a hidden original, so an edit replaces the
+  overflowing as a table would. A rule between rows shows where one ends once they stack. A row posts its Shape back as a hidden original, so an edit replaces the
   one it was typed over, and the add row posts that field empty. No remove control on the last Shape,
   which the settings module refuses anyway.
 
@@ -38,6 +38,7 @@
     between every shape listed, each searched for in turn. Changing or removing a shape drops undecided pool
     wallpapers that no longer fit any.</small></p>
   {% for row in shape_rows %}
+    {% if not loop.first %}<hr />{% endif %}
     <form method="post" action="/settings/shapes" class="grid" data-shape-row="{{ loop.index }}">
       {{ shape_inputs(row) }}
       <div>

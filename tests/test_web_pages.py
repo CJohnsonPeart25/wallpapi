@@ -417,10 +417,11 @@ def test_the_switcher_offers_every_mix_with_its_percentages_and_marks_the_active
     assert 'data-mix-active="explore"' in page
 
 
-def test_the_settings_page_has_a_row_per_shape_and_a_remove_button_only_when_there_are_two(
+def test_the_settings_page_has_a_row_per_shape_ruled_apart_and_a_remove_button_only_when_there_are_two(
     db_path: Path,
 ) -> None:
-    """Each **Shape** is a form of its own, and the last one offers no removal, which would be refused."""
+    """Each **Shape** is a form of its own, a rule between one and the next and none before the add row, and
+    the last one offers no removal, which would be refused."""
     harness = make_harness(db_path)
 
     with serving(harness) as client:
@@ -433,6 +434,10 @@ def test_the_settings_page_has_a_row_per_shape_and_a_remove_button_only_when_the
     assert re.findall(r'data-shape-row="(\d+)"', two) == ["1", "2"]
     assert re.findall(r'data-shape-remove="(\d+)"', two) == ["1", "2"]
     assert two.count("data-shape-new") == 1
+    for page, rows in ((alone, 1), (two, 2)):
+        shape_rows = page[page.index('data-shape-row="1"') : page.index("data-shape-new")]
+        assert shape_rows.count("<hr") == rows - 1
+    assert "<hr" in two[two.index('data-shape-row="1"') : two.index('data-shape-row="2"')]
 
 
 def test_the_settings_templates_spell_no_setting_and_no_mix_or_shape_field() -> None:
