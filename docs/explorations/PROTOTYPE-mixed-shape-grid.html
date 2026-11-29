@@ -1,0 +1,499 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. Branch prototype/mixed-shape-grid, never merged. For wallpapi-vjs.10; ticket 11 builds
+  the winner properly.
+
+  Question: how should the Batch grid and the Line-up show portrait and landscape tiles together, each in its
+  real proportions, and what sizing rule does wallpapi.js then follow?
+
+  Four variants on a mock of the real Batch and compare pages, switched by ?variant= and the bar at the
+  bottom (or the arrow keys):
+    A Boxes        every tile the same square cell, the picture fitted whole inside it (letterboxed)
+    B Rows         justified rows: one height per row, widths by shape, every row filling the width
+    C Equal area   every picture the same area, in Batch order, rows centred
+    D Bands        as C, but the Batch grouped by shape: a band of landscape, then a band of portrait
+
+  The real pico.indigo.min.css and base.css are linked, and the tiles are tile.html's and lineup_view.html's
+  markup, so what you see is the app's styling with only the layout swapped. Each tile carries its own
+  `--tile-ratio` (its width / height), which base.css already reads.
+
+  Real data: 128 random wallpapers from your Pool (a read-only copy of wallpapi.db, 2026-11-29; all 16:9) and
+  72 portrait wallpapers from one public Wallhaven search (9x16, toplist, SFW). Thumbnails load from
+  th.wallhaven.cc's `orig` size, the one Wallhaven thumbnail that keeps the wallpaper's shape (`small` and
+  `lg` are both cropped to landscape). Nothing is saved: marks live in memory.
+
+  Run: from the repo root, `uv run python -m http.server 8765 --bind 127.0.0.1`, then open
+  http://127.0.0.1:8765/docs/explorations/PROTOTYPE-mixed-shape-grid.html
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PROTOTYPE mixed-shape grid</title>
+    <script>
+      try { var theme = localStorage.getItem("wallpapi-theme"); } catch (e) {}
+      if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-theme", theme);
+    </script>
+    <link rel="stylesheet" href="../../src/wallpapi/web/static/pico.indigo.min.css" />
+    <link rel="stylesheet" href="../../src/wallpapi/web/static/base.css" />
+    <style>
+      /* ================= the variants: only the layout differs from base.css ================= */
+
+      /* While a picture loads, its own dominant colour rather than a grey box. */
+      .tile img, .lineup-tile img { background-color: var(--c); }
+
+      /* ---- A Boxes: one square cell for every tile, the picture fitted whole inside it ---- */
+      [data-variant="A"] .tile img,
+      [data-variant="A"] .lineup-tile img {
+        aspect-ratio: 1 / 1;
+        object-fit: contain;
+        background-color: var(--pico-card-sectioning-background-color);
+      }
+
+      /* ---- B, C, D: flex rows, each tile its own width; the picture is exactly its shape ---- */
+      :is([data-variant="B"], [data-variant="C"], [data-variant="D"]) ul.batch {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+      }
+      /* B: flex-grow in proportion to the shape keeps every tile in a row the same height as the row
+         stretches to fill the width. The last row does not stretch: the filler soaks up its slack. */
+      [data-variant="B"] ul.batch { justify-content: flex-start; }
+      [data-variant="B"] ul.batch > li { flex: var(--r) 1 calc(var(--r) * var(--row-h, 200px)); }
+      [data-variant="B"] ul.batch::after { content: ""; flex: 100000 1 0px; }
+      /* C, D: width = scale x sqrt(shape), so width x height = scale squared for every tile. */
+      :is([data-variant="C"], [data-variant="D"]) ul.batch > li {
+        flex: 0 0 auto;
+        width: calc(var(--s, 200px) * var(--sr));
+      }
+      /* D: a small label per band, so the grouping reads as deliberate. */
+      .band-label { margin: 0 0 0.25rem; color: var(--pico-muted-color); font-size: 0.75rem; text-align: center; }
+      [data-variant="D"] ul.batch + .band-label { margin-top: 0.25rem; }
+
+      /* ---- the Line-up, every variant: CSS only, from sums the server writes onto the list ---- */
+      #lineup { container-type: inline-size; }
+      ul.lineup.proto {
+        --gap: 1rem;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        max-width: none;
+        column-gap: var(--gap);
+        row-gap: 0;
+      }
+      ul.lineup.proto > li.lineup-tile { margin-block: calc(var(--gap) / 2); flex: 0 0 auto; }
+      ul.lineup.proto > li.row-break { flex-basis: 100%; height: 0; margin: 0; }
+      [data-variant="A"] ul.lineup.proto > li.lineup-tile { width: var(--cell); }
+      [data-variant="B"] ul.lineup.proto > li.lineup-tile { width: calc(var(--r) * var(--h)); }
+      :is([data-variant="C"], [data-variant="D"]) ul.lineup.proto > li.lineup-tile { width: calc(var(--sr) * var(--s)); }
+
+      /* ================= prototype chrome: not part of any design ================= */
+      #proto-bar {
+        position: fixed; left: 50%; bottom: 0.6rem; transform: translateX(-50%); z-index: 50;
+        display: flex; flex-direction: column; gap: 0.3rem; align-items: center;
+        max-width: 96vw; padding: 0.45rem 0.8rem; border-radius: 0.9rem;
+        background: #111; color: #eee; box-shadow: 0 6px 24px #0008; font-size: 0.8rem;
+        border: 2px dashed #f0b429;
+      }
+      #proto-bar .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; justify-content: center; }
+      #proto-bar button, #proto-bar select {
+        width: auto; margin: 0; padding: 0.15rem 0.55rem; font-size: 0.8rem; height: auto;
+        background: #2a2a2a; color: #eee; border: 1px solid #555; border-radius: 0.4rem;
+      }
+      #proto-bar select { padding-right: 1.6rem; background-position: right 0.3rem center; background-size: 0.8rem; }
+      #proto-bar button[aria-pressed="true"] { background: #f0b429; color: #111; border-color: #f0b429; }
+      #proto-bar .variant { min-width: 12rem; text-align: center; font-weight: 700; color: #f0b429; }
+      #proto-bar .readout { color: #bbb; font-family: ui-monospace, monospace; font-size: 0.72rem; text-align: center; }
+      #proto-bar .rule { color: #ddd; font-size: 0.72rem; text-align: center; max-width: 60rem; }
+      .proto-tag { color: var(--ban); font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <nav class="container-fluid">
+      <ul>
+        <li><a href="#" data-page="batch">Batches</a></li>
+        <li><a href="#" data-page="compare">Compare</a></li>
+        <li><a href="#" onclick="return false">History</a></li>
+        <li><a href="#" onclick="return false">Settings</a></li>
+        <li><small class="proto-tag">PROTOTYPE</small></li>
+      </ul>
+      <ul id="actions"></ul>
+    </nav>
+    <main class="container-fluid" id="main"></main>
+
+    <div id="proto-bar">
+      <div class="row">
+        <button type="button" id="prev" title="Previous variant (←)">◀</button>
+        <span class="variant" id="variant-label"></span>
+        <button type="button" id="next" title="Next variant (→)">▶</button>
+        <span>|</span>
+        <label>portrait
+          <select id="portrait">
+            <option value="0">0%</option><option value="0.125">⅛</option><option value="0.25">¼</option>
+            <option value="0.5">½</option><option value="0.75">¾</option><option value="1">all</option>
+          </select>
+        </label>
+        <label id="n-wrap">batch
+          <select id="n"></select>
+        </label>
+        <label id="lineup-wrap">line-up
+          <select id="lineup-size"></select>
+        </label>
+        <button type="button" id="redraw" title="Draw again (R)">new draw</button>
+      </div>
+      <div class="rule" id="rule"></div>
+      <div class="readout" id="readout"></div>
+    </div>
+
+    <script>
+const LANDSCAPE = [["j8xdqw",2560,1440,"j8/j8xdqw.jpg","#424153"],["0plp7j",1920,1080,"0p/0plp7j.jpg","#000000"],["957xo8",1920,1080,"95/957xo8.jpg","#000000"],["eoj1zr",1920,1080,"eo/eoj1zr.jpg","#424153"],["jx2qxw",1920,1080,"jx/jx2qxw.jpg","#424153"],["0j66jp",1920,1080,"0j/0j66jp.jpg","#abbcda"],["47qlmy",1920,1080,"47/47qlmy.jpg","#e7d8b1"],["d5r52l",1920,1080,"d5/d5r52l.jpg","#0066cc"],["r796yq",5349,3009,"r7/r796yq.jpg","#424153"],["exjdgk",3840,2160,"ex/exjdgk.jpg","#000000"],["rrl33q",6143,3456,"rr/rrl33q.jpg","#424153"],["4xmx3n",1920,1080,"4x/4xmx3n.jpg","#424153"],["mp3mky",2560,1440,"mp/mp3mky.jpg","#000000"],["r2z7oj",1920,1080,"r2/r2z7oj.jpg","#424153"],["42km26",1920,1080,"42/42km26.jpg","#cccccc"],["0px21m",1920,1080,"0p/0px21m.jpg","#ffffff"],["gjv55l",1920,1080,"gj/gjv55l.jpg","#424153"],["ex5z1r",3840,2160,"ex/ex5z1r.jpg","#000000"],["6d5mjq",1920,1080,"6d/6d5mjq.jpg","#000000"],["1p2k23",3840,2160,"1p/1p2k23.jpg","#424153"],["4loevy",1920,1080,"4l/4loevy.jpg","#000000"],["og5e2p",1920,1080,"og/og5e2p.jpg","#000000"],["6qved6",1920,1080,"6q/6qved6.jpg","#424153"],["0qdexq",2560,1440,"0q/0qdexq.jpg","#424153"],["8x6ewk",3840,2160,"8x/8x6ewk.jpg","#000000"],["wq2dqq",1920,1080,"wq/wq2dqq.jpg","#e7d8b1"],["3qqke6",3840,2160,"3q/3qqke6.jpg","#424153"],["l3183r",1920,1080,"l3/l3183r.jpg","#000000"],["6qk8l7",1920,1080,"6q/6qk8l7.jpg","#000000"],["76mqqv",1920,1080,"76/76mqqv.jpg","#424153"],["yj8d7x",1920,1080,"yj/yj8d7x.jpg","#ffffff"],["4xw5v0",1920,1080,"4x/4xw5v0.jpg","#333399"],["v9rjz8",2048,1152,"v9/v9rjz8.jpg","#999999"],["nerdvw",8000,4500,"ne/nerdvw.jpg","#cc3333"],["4v8k5p",1920,1080,"4v/4v8k5p.jpg","#999999"],["d53gd3",1920,1080,"d5/d53gd3.jpg","#ea4c88"],["436ee3",2560,1440,"43/436ee3.jpg","#000000"],["nk9q3q",2560,1440,"nk/nk9q3q.jpg","#424153"],["4yrj8l",1920,1080,"4y/4yrj8l.jpg","#cc6633"],["n6p96w",1920,1080,"n6/n6p96w.jpg","#663300"],["6qwvk6",1920,1080,"6q/6qwvk6.jpg","#cccccc"],["3l3pk9",3840,2160,"3l/3l3pk9.jpg","#000000"],["x6z5qz",7680,4320,"x6/x6z5qz.jpg","#abbcda"],["pk1o9e",3840,2160,"pk/pk1o9e.jpg","#000000"],["y8r52k",3840,2160,"y8/y8r52k.jpg","#424153"],["4gvrkd",1920,1080,"4g/4gvrkd.jpg","#990000"],["968zkx",2560,1440,"96/968zkx.jpg","#424153"],["lm1g7l",1920,1080,"lm/lm1g7l.jpg","#cc3333"],["763g39",1920,1080,"76/763g39.jpg","#424153"],["yj8xgx",1920,1080,"yj/yj8xgx.jpg","#424153"],["k7871q",2560,1439,"k7/k7871q.jpg","#cc3333"],["01eqog",1920,1080,"01/01eqog.jpg","#e7d8b1"],["4gero3",2560,1440,"4g/4gero3.jpg","#000000"],["x19k2v",1920,1080,"x1/x19k2v.jpg","#cccccc"],["45zy83",3840,2160,"45/45zy83.jpg","#663300"],["x1l5ld",1920,1080,"x1/x1l5ld.jpg","#424153"],["j59ed5",1920,1080,"j5/j59ed5.jpg","#424153"],["72rgxy",3840,2160,"72/72rgxy.jpg","#000000"],["pogxdp",7680,4320,"po/pogxdp.jpg","#ffffff"],["wyqx9q",1920,1080,"wy/wyqx9q.jpg","#ffffff"],["5dkm28",1920,1080,"5d/5dkm28.jpg","#000000"],["ne32x8",2560,1440,"ne/ne32x8.jpg","#000000"],["j82lkq",1920,1080,"j8/j82lkq.jpg","#999999"],["9mqyvk",1920,1080,"9m/9mqyvk.jpg","#ffffff"],["95exrk",1920,1080,"95/95exrk.jpg","#999999"],["dg75vj",3840,2160,"dg/dg75vj.jpg","#424153"],["1je8ev",1920,1080,"1j/1je8ev.jpg","#cccccc"],["yqev7l",1920,1080,"yq/yqev7l.jpg","#000000"],["k7ol27",3840,2160,"k7/k7ol27.jpg","#000000"],["5wxjm3",3840,2160,"5w/5wxjm3.jpg","#000000"],["eyqw6k",2400,1348,"ey/eyqw6k.jpg","#424153"],["42j9o9",1920,1080,"42/42j9o9.jpg","#000000"],["4dd9vj",1920,1080,"4d/4dd9vj.jpg","#424153"],["83zy62",1920,1080,"83/83zy62.jpg","#000000"],["vmwvj8",1920,1080,"vm/vmwvj8.jpg","#424153"],["0py5jm",1920,1080,"0p/0py5jm.jpg","#424153"],["zxr82o",1920,1080,"zx/zxr82o.jpg","#0066cc"],["eym81w",1920,1080,"ey/eym81w.jpg","#ea4c88"],["4yppkk",2560,1440,"4y/4yppkk.jpg","#000000"],["l3qrzp",1920,1080,"l3/l3qrzp.jpg","#999999"],["mpdqd1",1920,1080,"mp/mpdqd1.jpg","#424153"],["1jyxzw",1920,1080,"1j/1jyxzw.jpg","#424153"],["j53v3p",1920,1080,"j5/j53v3p.jpg","#e7d8b1"],["1pkm7v",3840,2160,"1p/1pkm7v.jpg","#fdadc7"],["425wx4",1920,1080,"42/425wx4.jpg","#000000"],["76ojk3",1920,1080,"76/76ojk3.jpg","#424153"],["j8q6mq",3840,2160,"j8/j8q6mq.jpg","#000000"],["761ome",1920,1080,"76/761ome.jpg","#424153"],["kxl286",1920,1080,"kx/kxl286.jpg","#424153"],["qzj37d",2000,1125,"qz/qzj37d.jpg","#424153"],["2yrke6",7680,4320,"2y/2yrke6.jpg","#424153"],["q2wker",3840,2160,"q2/q2wker.jpg","#000000"],["vpyl8m",4303,2421,"vp/vpyl8m.jpg","#424153"],["2e13vy",3840,2160,"2e/2e13vy.jpg","#999999"],["969qww",3840,2160,"96/969qww.jpg","#000000"],["42vkom",1920,1080,"42/42vkom.jpg","#000000"],["45e6d5",3840,2160,"45/45e6d5.jpg","#424153"],["6oogzl",2560,1440,"6o/6oogzl.jpg","#e7d8b1"],["959x5x",1920,1080,"95/959x5x.jpg","#000000"],["8g8jj1",3840,2160,"8g/8g8jj1.jpg","#424153"],["96v9wk",1920,1080,"96/96v9wk.jpg","#424153"],["4l2p3p",1920,1080,"4l/4l2p3p.jpg","#000000"],["nk2kw6",1920,1080,"nk/nk2kw6.jpg","#000000"],["4vpj6m",3000,1688,"4v/4vpj6m.jpg","#000000"],["3zk28d",1920,1080,"3z/3zk28d.jpg","#999999"],["lmle6p",3840,2160,"lm/lmle6p.jpg","#000000"],["gjwgk7",3840,2160,"gj/gjwgk7.jpg","#424153"],["4382l3",1920,1080,"43/4382l3.jpg","#000000"],["39e3pd",1920,1080,"39/39e3pd.jpg","#000000"],["4vel73",1920,1080,"4v/4vel73.jpg","#000000"],["x18mwz",1920,1080,"x1/x18mwz.jpg","#424153"],["r2pqj7",7680,4320,"r2/r2pqj7.jpg","#000000"],["42o66y",1920,1080,"42/42o66y.jpg","#663300"],["x1gl9d",1920,1080,"x1/x1gl9d.jpg","#424153"],["mp17l8",1968,1107,"mp/mp17l8.jpg","#000000"],["x6x5go",6048,3400,"x6/x6x5go.jpg","#999999"],["436lq3",1920,1080,"43/436lq3.jpg","#000000"],["eo3pww",1920,1080,"eo/eo3pww.jpg","#000000"],["6oez9x",2048,1152,"6o/6oez9x.jpg","#424153"],["ymdz1l",1920,1080,"ym/ymdz1l.jpg","#424153"],["95d6o1",2048,1152,"95/95d6o1.jpg","#424153"],["rd8wjq",1920,1080,"rd/rd8wjq.jpg","#333399"],["x15d5v",1920,1080,"x1/x15d5v.jpg","#424153"],["j5vyzp",3840,2160,"j5/j5vyzp.jpg","#424153"],["nr9qv7",1920,1080,"nr/nr9qv7.jpg","#ffffff"],["wqemd7",1920,1080,"wq/wqemd7.jpg","#333399"],["6k8jwl",1920,1080,"6k/6k8jwl.jpg","#424153"],["5gq6q3",2560,1440,"5g/5gq6q3.jpg","#ffffff"]];
+const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,5760,"ly/lyypwr.jpg","#424153"],["w53vkq",2250,4000,"w5/w53vkq.jpg","#996633"],["qrm2zq",1260,2248,"qr/qrm2zq.jpg","#cccccc"],["w56koq",2305,4096,"w5/w56koq.jpg","#000000"],["jevmz5",4320,7680,"je/jevmz5.jpg","#424153"],["k8kqmq",2165,3849,"k8/k8kqmq.jpg","#663300"],["8g8kmo",1200,2133,"8g/8g8kmo.jpg","#000000"],["vpe8q5",1800,3200,"vp/vpe8q5.jpg","#000000"],["6lpzyl",1080,1920,"6l/6lpzyl.jpg","#424153"],["lyzq7r",1080,1920,"ly/lyzq7r.jpg","#333399"],["7j91ee",2250,4000,"7j/7j91ee.jpg","#424153"],["zp9vkg",1138,2048,"zp/zp9vkg.jpg","#424153"],["w51j8q",3000,5404,"w5/w51j8q.jpg","#999999"],["xed5qd",1080,1920,"xe/xed5qd.jpg","#000000"],["mlw968",1888,3356,"ml/mlw968.jpg","#000000"],["7jrz59",1080,1920,"7j/7jrz59.jpg","#000000"],["jev6ey",2160,3840,"je/jev6ey.jpg","#424153"],["qrr1j7",3072,5460,"qr/qrr1j7.jpg","#cccccc"],["ml27k1",1080,1920,"ml/ml27k1.jpg","#000000"],["zp9p8j",4783,8504,"zp/zp9p8j.jpg","#424153"],["rqglq7",1440,2560,"rq/rqglq7.jpg","#ffffff"],["9o9lyw",2160,3840,"9o/9o9lyw.jpg","#333399"],["9orzex",2808,4992,"9o/9orzex.jpg","#000000"],["mlo3r8",1080,1920,"ml/mlo3r8.jpg","#ffffff"],["21zk2y",3900,7000,"21/21zk2y.jpg","#424153"],["rqpy21",2304,4090,"rq/rqpy21.jpg","#ffffff"],["k82mj1",4500,8000,"k8/k82mj1.jpg","#424153"],["qrmy85",2160,3840,"qr/qrmy85.jpg","#424153"],["qrppyd",2944,5232,"qr/qrppyd.jpg","#000000"],["3qwdjv",1800,3192,"3q/3qwdjv.jpg","#424153"],["jevjo5",2480,4408,"je/jevjo5.jpg","#424153"],["ml17j1",1920,3404,"ml/ml17j1.jpg","#990000"],["rqj75j",1106,1967,"rq/rqj75j.jpg","#424153"],["7j9eyv",4179,7397,"7j/7j9eyv.jpg","#424153"],["lydgo2",1080,1920,"ly/lydgo2.jpg","#000000"],["zppjyg",2304,4096,"zp/zppjyg.jpg","#424153"],["5ypdm3",2160,3840,"5y/5ypdm3.jpg","#000000"],["rqy78w",1800,3200,"rq/rqy78w.jpg","#424153"],["og7vwl",2160,3840,"og/og7vwl.jpg","#999999"],["k821dm",1233,2186,"k8/k821dm.jpg","#ffffff"],["9or3lw",1642,2918,"9o/9or3lw.jpg","#424153"],["8gk5jy",3000,5335,"8g/8gk5jy.jpg","#999999"],["5ymgr5",1080,1920,"5y/5ymgr5.jpg","#424153"],["jeyrlw",1152,2048,"je/jeyrlw.jpg","#000000"],["jevg3q",1125,2000,"je/jevg3q.jpg","#999999"],["mly2gy",1440,2560,"ml/mly2gy.jpg","#000000"],["e86o8l",2160,3840,"e8/e86o8l.jpg","#ffffff"],["3q6ywv",2160,3840,"3q/3q6ywv.jpg","#424153"],["qrlgxd",2160,3841,"qr/qrlgxd.jpg","#999999"],["w559z7",2160,3840,"w5/w559z7.jpg","#424153"],["jew3e5",3900,7000,"je/jew3e5.jpg","#abbcda"],["qrr7vr",3240,5760,"qr/qrr7vr.jpg","#000000"],["yqvpmk",1920,3413,"yq/yqvpmk.jpg","#424153"],["jevlv5",2289,4096,"je/jevlv5.jpg","#999999"],["1qdj7g",2160,3840,"1q/1qdj7g.jpg","#abbcda"],["6ll1rl",2160,3840,"6l/6ll1rl.jpg","#000000"],["e82wpl",1553,2780,"e8/e82wpl.jpg","#424153"],["9oer21",3956,7016,"9o/9oer21.jpg","#000000"],["21owdx",2160,3840,"21/21owdx.jpg","#993399"],["213lqg",2160,3840,"21/213lqg.jpg","#424153"],["yqkd7g",2700,4800,"yq/yqkd7g.jpg","#000000"],["lyzrxy",4186,7455,"ly/lyzrxy.jpg","#424153"],["xep7xl",2160,3840,"xe/xep7xl.jpg","#ffffff"],["e8wq9o",2483,4405,"e8/e8wq9o.jpg","#ffffff"],["8gkwv1",2295,4096,"8g/8gkwv1.jpg","#999999"],["gw5djl",2160,3840,"gw/gw5djl.jpg","#000000"],["3qr26d",2251,4000,"3q/3qr26d.jpg","#424153"],["w5mexq",2160,3840,"w5/w5mexq.jpg","#424153"],["yqvgq7",2160,3841,"yq/yqvgq7.jpg","#999999"],["lydrvy",2160,3840,"ly/lydrvy.jpg","#abbcda"],["3qrj7v",1440,2560,"3q/3qrj7v.jpg","#424153"]];
+    </script>
+    <script>
+      "use strict";
+      const VARIANTS = {
+        A: {
+          name: "Boxes",
+          batch: "wallpapi.js as today, with --tile-ratio 1/1: the fewest columns whose square cells fit one screen. Pictures letterboxed (contain).",
+          lineup: "CSS only, as today: columns by Line-up size, square cells.",
+        },
+        B: {
+          name: "Rows",
+          batch: "wallpapi.js picks one number, --row-h: the tallest row height whose justified rows fit one screen. CSS does the rest (flex-grow = shape).",
+          lineup: "CSS only: h = min over rows of (width − gaps) / Σ shape, and (height − gaps) / rows; the server writes the sums.",
+        },
+        C: {
+          name: "Equal area",
+          batch: "wallpapi.js picks one number, --s: the largest scale whose equal-area tiles, in Batch order, fit one screen. Tile width = s·√shape.",
+          lineup: "CSS only: s = min over rows of (width − gaps) / Σ √shape, and (height − gaps) / Σ rows' tallest 1/√shape; the server writes the sums.",
+        },
+        D: {
+          name: "Bands",
+          batch: "As C, but the Batch is grouped by shape (the template loops once per shape). wallpapi.js picks --s for both bands together.",
+          lineup: "As C, with the Line-up ordered landscape first, so the number keys follow the bands.",
+        },
+      };
+      const KEYS = Object.keys(VARIANTS);
+      const BATCH_SIZES = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
+      const LINEUP_SIZES = [2, 3, 4, 5, 6, 7, 8];
+      // The Line-up's rows by its size, as base.css lays them out today.
+      const LINEUP_COLUMNS = { 2: 2, 3: 3, 4: 2, 5: 5, 6: 3, 7: 4, 8: 4 };
+      const ZONES = ["unknown", "unknown", "unknown", "banger", "dud"];
+      const BOTTOM_MARGIN = 24; // wallpapi.js's
+
+      /* ---------- state, in the URL so a view is shareable and survives a reload ---------- */
+      const params = new URLSearchParams(location.search);
+      const state = {
+        variant: KEYS.includes(params.get("variant")) ? params.get("variant") : "A",
+        page: params.get("page") === "compare" ? "compare" : "batch",
+        n: +params.get("n") || 8,
+        lineup: +params.get("lineup") || 4,
+        portrait: params.has("portrait") ? +params.get("portrait") : 0.25,
+        seed: +params.get("seed") || 1,
+      };
+      const drafts = new Map(); // wallpaper id -> verdict, in memory only
+
+      function save() {
+        const p = new URLSearchParams();
+        for (const [k, v] of Object.entries(state)) p.set(k, v);
+        history.replaceState(null, "", "?" + p);
+      }
+
+      /* ---------- drawing a Batch or a Line-up: seeded, so a reload shows the same tiles ---------- */
+      function rng(seed) {
+        return function () {
+          seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+          let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      function shuffled(list, rand) {
+        const out = list.slice();
+        for (let i = out.length - 1; i > 0; i--) {
+          const j = Math.floor(rand() * (i + 1));
+          [out[i], out[j]] = [out[j], out[i]];
+        }
+        return out;
+      }
+      function draw(count) {
+        const rand = rng(state.seed * 7919 + count);
+        const portraits = Math.round(count * state.portrait);
+        const picked = shuffled(PORTRAIT, rand).slice(0, portraits)
+          .concat(shuffled(LANDSCAPE, rand).slice(0, count - portraits));
+        return shuffled(picked, rand).map(([id, w, h, path, colour]) => ({
+          id, w, h, colour, r: w / h,
+          url: "https://th.wallhaven.cc/orig/" + path,
+          zone: ZONES[Math.floor(rand() * ZONES.length)],
+        }));
+      }
+      // D groups by shape, landscape first; elsewhere the order is the draw's.
+      function banded(wallpapers) {
+        return [wallpapers.filter((w) => w.r >= 1), wallpapers.filter((w) => w.r < 1)];
+      }
+
+      /* ---------- the markup: tile.html's and lineup_view.html's, with the shape on each tile ---------- */
+      function shapeVars(w) {
+        return `--tile-ratio: ${w.w} / ${w.h}; --r: ${w.r.toFixed(4)}; --sr: ${Math.sqrt(w.r).toFixed(4)}; --c: ${w.colour}`;
+      }
+      function tileHtml(w) {
+        const draft = drafts.get(w.id) || "";
+        const verdicts = ["like", "ban"].map((v) =>
+          `<button type="button" class="verdict${draft === v ? " marked" : ""}" data-verdict="${v}" aria-pressed="${draft === v}">${v}</button>`
+        ).join("");
+        return `<li class="tile" data-wallpaper-id="${w.id}" data-draft-verdict="${draft}" style="${shapeVars(w)}">
+          <img src="${w.url}" alt="" loading="lazy" />
+          <span class="zone" data-zone="${w.zone}">${w.zone}</span>
+          <button type="button" class="star" data-verdict="favourite" aria-pressed="${draft === "favourite"}">favourite</button>
+          <div class="verdicts">${verdicts}</div>
+        </li>`;
+      }
+      function batchHtml(wallpapers) {
+        const bulk = ["favourite", "like", "ban", ""].map((v) =>
+          `<button type="button" class="bulk-verdict outline secondary" data-bulk-verdict="${v}">${v ? v + " all" : "clear all"}</button>`
+        ).join("");
+        let lists;
+        if (state.variant === "D") {
+          lists = banded(wallpapers).filter((band) => band.length).map((band) =>
+            `<p class="band-label">${band[0].r >= 1 ? "landscape" : "portrait"} · ${band.length}</p>
+             <ul class="batch">${band.map(tileHtml).join("")}</ul>`
+          ).join("");
+        } else {
+          lists = `<ul class="batch">${wallpapers.map(tileHtml).join("")}</ul>`;
+        }
+        return `<div id="batch-banner"></div><div id="batch"><section id="batch-grid">
+          <div class="bulk" role="group">${bulk}</div>${lists}</section></div>`;
+      }
+
+      /*
+        The Line-up's sizes as the server would write them in lineup_view.html: it knows every tile's shape
+        and the rows (by Line-up size, as today), so it can write one CSS expression per variant and leave
+        the viewport to CSS: 100cqw is #lineup's width, the height is today's 100vh − 15rem.
+      */
+      function lineupSizing(wallpapers) {
+        const columns = LINEUP_COLUMNS[wallpapers.length];
+        const rows = [];
+        for (let at = 0; at < wallpapers.length; at += columns) rows.push(wallpapers.slice(at, at + columns));
+        const H = `(100vh - 15rem - var(--proto-bar, 0px) - ${rows.length} * var(--gap))`;
+        const across = (row, sum) => `calc((100cqw - ${row.length - 1} * var(--gap)) / ${sum.toFixed(4)})`;
+        const v = state.variant;
+        if (v === "A") {
+          return { rows, css: `--cell: min(calc((100cqw - ${columns - 1} * var(--gap)) / ${columns}), calc(${H} / ${rows.length}))` };
+        }
+        if (v === "B") {
+          const terms = rows.map((row) => across(row, row.reduce((s, w) => s + w.r, 0)));
+          return { rows, css: `--h: min(${terms.join(", ")}, calc(${H} / ${rows.length}))` };
+        }
+        const terms = rows.map((row) => across(row, row.reduce((s, w) => s + Math.sqrt(w.r), 0)));
+        const tall = rows.reduce((s, row) => s + Math.max(...row.map((w) => 1 / Math.sqrt(w.r))), 0);
+        return { rows, css: `--s: min(${terms.join(", ")}, calc(${H} / ${tall.toFixed(4)}))` };
+      }
+      function lineupHtml(wallpapers) {
+        if (state.variant === "D") wallpapers = banded(wallpapers).flat();
+        const { rows, css } = lineupSizing(wallpapers);
+        let index = 0;
+        const items = rows.map((row) => row.map((w) => {
+          index += 1;
+          const starred = drafts.get(w.id) === "favourite";
+          return `<li class="lineup-tile" style="${shapeVars(w)}">
+            <button type="button" class="pick" data-key="${index}" aria-label="Pick ${index}">
+              <img src="${w.url}" alt="" /><kbd class="key">${index}</kbd>
+            </button>
+            <button type="button" class="star" data-wallpaper-id="${w.id}" aria-pressed="${starred}">favourite</button>
+          </li>`;
+        }).join("")).join(`<li class="row-break" aria-hidden="true"></li>`);
+        return `<nav aria-label="Instrument" class="instruments"><ul>
+            <li><a href="#" aria-current="page">pick</a></li><li><a href="#">order</a></li><li><a href="#">gauntlet</a></li>
+          </ul></nav>
+          <p class="hint"><small>Pick the best one: click it or press its number, and the next line-up comes at
+          once. None of these, or 0, if none of them is. Star any you love, or press F over one, before you
+          answer: it goes into the library.</small></p>
+          <div id="lineup"><ul class="lineup proto" data-size="${wallpapers.length}" style="${css}">${items}</ul></div>`;
+      }
+
+      function actionsHtml() {
+        if (state.page === "compare") {
+          return `<li><section id="lineup-size"><label>Next line-up</label>
+            <select disabled><option>${state.lineup} at once</option></select></section></li>
+            <li><button type="button" class="secondary outline" data-none>None of these (0)</button></li>`;
+        }
+        return `<li><section id="mix-switcher"><label>Next batch</label>
+            <select id="mix-select" disabled><option>explore</option></select></section></li>
+          <li><button type="button" class="secondary">Skip</button></li>
+          <li><button type="button">Submit batch</button></li>`;
+      }
+
+      /* ---------- the Batch fit: what wallpapi.js would do in each variant ---------- */
+      function available(grid) {
+        const bar = document.getElementById("proto-bar").getBoundingClientRect().height + 12;
+        const styles = getComputedStyle(grid);
+        return {
+          width: grid.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight),
+          height: innerHeight - grid.getBoundingClientRect().top - parseFloat(styles.paddingBottom) - BOTTOM_MARGIN - bar,
+          gap: parseFloat(styles.columnGap) || 0,
+        };
+      }
+
+      // A: today's wallpapi.js, word for word, with an aspect of 1.
+      function fitBoxes() {
+        const grid = document.querySelector("ul.batch");
+        const tiles = grid.children.length;
+        const { width, height, gap } = available(grid);
+        let layout = null;
+        for (let columns = 1; columns <= tiles && !layout; columns++) {
+          const rows = Math.ceil(tiles / columns);
+          const cell = (width - gap * (columns - 1)) / columns;
+          if (rows * cell + gap * (rows - 1) <= height) layout = { columns, rows, empty: columns * rows - tiles };
+        }
+        layout = layout || { columns: tiles, rows: 1, empty: 0 };
+        grid.style.gridTemplateColumns = `repeat(${layout.columns}, minmax(0, 1fr))`;
+        for (const li of grid.children) li.style.gridColumnStart = "";
+        const first = grid.children[tiles - (tiles % layout.columns || layout.columns)];
+        if (layout.empty > 0 && first) first.style.gridColumnStart = String(Math.floor(layout.empty / 2) + 1);
+        return `columns ${layout.columns} · rows ${layout.rows}`;
+      }
+
+      /*
+        B, C, D: one CSS variable, stepped down from a screen's height until the laid-out grid fits. The
+        browser does the layout; this only asks it, so the rule is "the biggest tiles that fit" whatever
+        the shapes. 2% steps: at most ~150 layouts, a few milliseconds for 64 tiles.
+      */
+      function fitByScale(name) {
+        const lists = [...document.querySelectorAll("ul.batch")];
+        const tiles = [...document.querySelectorAll("ul.batch > li")];
+        const { height } = available(lists[0]);
+        const top = lists[0].getBoundingClientRect().top;
+        const bottomOf = () => Math.max(...tiles.map((li) => li.getBoundingClientRect().bottom)) - top;
+        let value = Math.max(height, 60);
+        let tries = 0;
+        const set = (v) => lists.forEach((ul) => ul.style.setProperty(name, v + "px"));
+        set(value);
+        while (bottomOf() > height && value > 60) {
+          value *= 0.98; tries += 1; set(value);
+        }
+        return `${name} ${Math.round(value)}px · ${tries + 1} layouts`;
+      }
+
+      function fit() {
+        if (state.page !== "batch") return;
+        const v = state.variant;
+        const how = v === "A" ? fitBoxes() : v === "B" ? fitByScale("--row-h") : fitByScale("--s");
+        readout(how);
+      }
+
+      /* ---------- what the variant came out as: the numbers to judge it by ---------- */
+      function pictureRect(li) {
+        const img = li.querySelector("img");
+        const box = img.getBoundingClientRect();
+        if (state.variant !== "A") return { w: box.width, h: box.height };
+        const r = parseFloat(getComputedStyle(li).getPropertyValue("--r"));
+        return r >= 1 ? { w: box.width, h: box.width / r } : { w: box.height * r, h: box.height };
+      }
+      function readout(how) {
+        const tiles = [...document.querySelectorAll("li.tile, li.lineup-tile")];
+        if (!tiles.length) return;
+        const land = tiles.find((li) => parseFloat(getComputedStyle(li).getPropertyValue("--r")) >= 1);
+        const port = tiles.find((li) => parseFloat(getComputedStyle(li).getPropertyValue("--r")) < 1);
+        const fmt = (li) => { if (!li) return "—"; const p = pictureRect(li); return `${Math.round(p.w)}×${Math.round(p.h)}`; };
+        const area = (li) => { const p = pictureRect(li); return p.w * p.h; };
+        const ratio = land && port ? ` · portrait/landscape area ${(area(port) / area(land)).toFixed(2)}` : "";
+        const tops = new Set(tiles.map((li) => Math.round(li.getBoundingClientRect().top)));
+        const lists = document.querySelectorAll("ul.batch, ul.lineup");
+        const top = lists[0].getBoundingClientRect().top;
+        const bar = document.getElementById("proto-bar").getBoundingClientRect().height + 12;
+        const room = (innerHeight - top - bar) * lists[0].clientWidth;
+        const used = tiles.reduce((s, li) => s + area(li), 0);
+        const last = lists[lists.length - 1].getBoundingClientRect().bottom;
+        const scrolls = last > innerHeight - bar ? " · SCROLLS" : "";
+        document.getElementById("readout").textContent =
+          `${how} · rows ${tops.size} · landscape ${fmt(land)} · portrait ${fmt(port)}${ratio} · pictures cover ${Math.round(100 * used / room)}% of the room${scrolls} · viewport ${innerWidth}×${innerHeight}`;
+      }
+
+      /* ---------- render and wire ---------- */
+      let current = [];
+      function render() {
+        save();
+        const v = VARIANTS[state.variant];
+        document.body.dataset.variant = state.variant;
+        document.getElementById("variant-label").textContent = `${state.variant} · ${v.name}`;
+        document.getElementById("rule").textContent = state.page === "batch" ? "Batch: " + v.batch : "Line-up: " + v.lineup;
+        document.querySelectorAll("nav [data-page]").forEach((a) =>
+          a.toggleAttribute("aria-current", a.dataset.page === state.page));
+        document.getElementById("n-wrap").hidden = state.page !== "batch";
+        document.getElementById("lineup-wrap").hidden = state.page !== "compare";
+        document.getElementById("actions").innerHTML = actionsHtml();
+        const main = document.getElementById("main");
+        current = draw(state.page === "batch" ? state.n : state.lineup);
+        main.innerHTML = state.page === "batch" ? batchHtml(current) : lineupHtml(current);
+        document.documentElement.style.setProperty("--proto-bar",
+          document.getElementById("proto-bar").getBoundingClientRect().height + 12 + "px");
+        if (state.page === "batch") fit();
+        else readout(`size ${state.lineup} · columns ${LINEUP_COLUMNS[state.lineup]} · no script`);
+      }
+      function rerenderTiles() {
+        // A mark re-renders the page without redrawing: same tiles, new rings.
+        const main = document.getElementById("main");
+        main.innerHTML = state.page === "batch" ? batchHtml(current) : lineupHtml(current);
+        if (state.page === "batch") fit(); else readout(`size ${state.lineup} · columns ${LINEUP_COLUMNS[state.lineup]} · no script`);
+      }
+      function cycle(step) {
+        state.variant = KEYS[(KEYS.indexOf(state.variant) + step + KEYS.length) % KEYS.length];
+        render();
+      }
+      function redraw() { state.seed += 1; render(); }
+
+      const nSelect = document.getElementById("n");
+      nSelect.innerHTML = BATCH_SIZES.map((n) => `<option value="${n}">${n}</option>`).join("");
+      const lSelect = document.getElementById("lineup-size");
+      lSelect.innerHTML = LINEUP_SIZES.map((n) => `<option value="${n}">${n}</option>`).join("");
+      nSelect.value = state.n; lSelect.value = state.lineup;
+      document.getElementById("portrait").value = String(state.portrait);
+      nSelect.onchange = () => { state.n = +nSelect.value; render(); };
+      lSelect.onchange = () => { state.lineup = +lSelect.value; render(); };
+      document.getElementById("portrait").onchange = (e) => { state.portrait = +e.target.value; render(); };
+      document.getElementById("prev").onclick = () => cycle(-1);
+      document.getElementById("next").onclick = () => cycle(1);
+      document.getElementById("redraw").onclick = redraw;
+      document.querySelectorAll("nav [data-page]").forEach((a) => a.onclick = (e) => {
+        e.preventDefault(); state.page = a.dataset.page; render();
+      });
+
+      document.addEventListener("click", (e) => {
+        const tile = e.target.closest("li.tile");
+        const mark = e.target.closest("[data-verdict]");
+        if (tile && mark) {
+          const id = tile.dataset.wallpaperId, v = mark.dataset.verdict;
+          drafts.get(id) === v ? drafts.delete(id) : drafts.set(id, v);
+          return rerenderTiles();
+        }
+        const bulk = e.target.closest("[data-bulk-verdict]");
+        if (bulk) {
+          current.forEach((w) => bulk.dataset.bulkVerdict ? drafts.set(w.id, bulk.dataset.bulkVerdict) : drafts.delete(w.id));
+          return rerenderTiles();
+        }
+        const star = e.target.closest(".lineup-tile .star");
+        if (star) {
+          const id = star.dataset.wallpaperId;
+          drafts.get(id) === "favourite" ? drafts.delete(id) : drafts.set(id, "favourite");
+          return rerenderTiles();
+        }
+        if (e.target.closest(".pick, [data-none]")) redraw();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
+        if (e.key === "ArrowLeft") cycle(-1);
+        else if (e.key === "ArrowRight") cycle(1);
+        else if (e.key === "r" || e.key === "R") redraw();
+        else if (state.page === "compare" && /^[0-8]$/.test(e.key) && +e.key <= state.lineup) redraw();
+      });
+      let pending = 0;
+      addEventListener("resize", () => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(() => state.page === "batch" ? fit() : readout(`size ${state.lineup} · columns ${LINEUP_COLUMNS[state.lineup]} · no script`));
+      });
+      render();
+    </script>
+  </body>
+</html>
