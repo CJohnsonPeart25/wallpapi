@@ -567,6 +567,25 @@ def test_the_refill_walks_each_shape_in_turn_with_its_own_search_to_an_even_spli
     assert rig.refill.wait() == IDLE_RECHECK_SECONDS
 
 
+def test_an_odd_target_gives_its_remainder_to_the_first_shape_so_the_pool_reaches_it(
+    connection: sqlite3.Connection,
+) -> None:
+    """A target of 17 is shares of 9 and 8, one wallpaper a page: shares of 8 and 8 would leave nothing
+    walkable one short of the target, and the refill idling below it for good."""
+    rig = rig_over(
+        connection,
+        catalogues={WIDE_SEARCH: catalogue_of(40, prefix="wide"), TALL_SEARCH: tall_catalogue_of(40)},
+        page_size=1,
+        target=17,
+    )
+    rig.configure(shapes=(LANDSCAPE, PORTRAIT))
+
+    rig.step(30)
+
+    assert pool.stock(connection, (LANDSCAPE, PORTRAIT)) == (9, 8)
+    assert len(pool.members(connection)) == 17
+
+
 def test_a_shape_at_its_share_gives_its_turns_to_the_others(connection: sqlite3.Connection) -> None:
     """Twelve landscapes from before the portrait **Shape** was added, and a target of 20: the landscape
     share of 10 is met, so every turn is the portrait's until the **Pool** is at target, and the target caps
