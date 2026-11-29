@@ -3,8 +3,8 @@ stocked.
 
 The Refill owns its state, its lock, its random source and its rate limiter; nothing outside reads its fields.
 The **Pool**'s own storage (admit, prune, retire, clear, size, breakdown, members) is a set of functions
-taking a connection, and the **Filters** check and the ratio band live beside them because admitting and
-pruning share them (ADR 0005, ADR 0016).
+taking a connection, and the **Filters** check lives beside them because admitting and pruning share it
+(ADR 0005, ADR 0016). The **Shape** rule it applies, and `stock` counts by, is `taste.shape`'s.
 """
 
 from __future__ import annotations
@@ -160,8 +160,16 @@ class Refill:
         Trimmed by age on every append, and capped by `maxlen` as well: only the cap holds when the clock does
         not move.
         """
-        # The two walks are kept apart: they interleave, and would clobber a shared place.
-        self._walk = _FRESH
+        # The walks are kept apart: they interleave, and would clobber a shared place.
+        self._walks: dict[Shape, _Walk] = {}
+        """Each **Shape**'s random walk, keyed by its value, so an edited **Shape** starts afresh: a seed
+        belongs to one query. A **Shape** with no entry starts a fresh walk."""
+        self._spent: set[Shape] = set()
+        """The **Shapes** whose random walk reached an empty page below their share: Wallhaven has shown every
+        **Wallpaper** of them, so none is searched again until it is edited or the process restarts."""
+        self._last_shape: Shape | None = None
+        self._afresh = False
+        """Set by `start_afresh` on any thread, and consumed by the refill thread at its next look."""
         self._like_walk = _FRESH
         self._like_steps = 0
         self._like_turns: dict[str, int] = {}
@@ -197,8 +205,8 @@ class Refill:
             )
 
     def wait(self) -> float:
-        """Seconds before the next `step`: the longest of idling at target, the limiter at the **API budget**,
-        a back-off, and Wallhaven's count holding it back.
+        """Seconds before the next `step`: idling at target or with no **Shape** to walk, else the longest of
+        the limiter at the **API budget**, a back-off, and Wallhaven's count holding it back.
 
         Whichever is stricter, Wallhaven's count or ours: when its remaining count says other traffic on this
         IP has used everything the budget leaves it, the next call waits a minute from that answer. Wallhaven
@@ -207,7 +215,7 @@ class Refill:
         now = self._clock.monotonic()
         connection = self._connect()
         current = settings_module.get(connection)
-        if size(connection) >= current.pool_target_size:
+        if not self._walkable(connection, current):
             return IDLE_RECHECK_SECONDS
         budget = current.api_calls_per_minute
         with self._lock:
@@ -220,20 +228,24 @@ class Refill:
     def step(self) -> None:
         """One step: at most one **API call**, and never an exception from it: the thread must not die.
 
-        The random and like: strategies take strict turns; with no **Favourite** or **Like** every step is
-        random. The subjects are grouped when a like: walk is taken up and only then (ADR 0022), outside the
-        lock because the **Similarity provider** runs SQL. A failure is recorded, the walk keeps its place,
-        and `wait` backs off.
+        Only the walkable **Shapes** are searched: below their share of the target and not spent. The random
+        and like: strategies take strict turns; with no **Favourite** or **Like** every step is random. A
+        random step walks the next walkable **Shape** after the last one walked, in list order, and a like:
+        step searches every walkable **Shape** at once. The subjects are grouped when a like: walk is taken
+        up and only then (ADR 0022), outside the lock because the **Similarity provider** runs SQL. A failure
+        is recorded, the walk keeps its place, and `wait` backs off.
         """
         connection = self._connect()
         current = settings_module.get(connection)
         with self._lock:
             self._last_run = self._clock.now()
-        if size(connection) >= current.pool_target_size:
-            # At target: the random walk is over, and the next starts from a fresh seed. The like: walk keeps
-            # its place: `like:<id>` has no seed trap.
-            with self._lock:
-                self._walk = _FRESH
+        walkable = self._walkable(connection, current)
+        with self._lock:
+            # A **Shape** at its share, or at target, has ended its walk: the next starts from a fresh seed.
+            # The like: walk keeps its place: `like:<id>` has no seed trap.
+            self._walks = {shape: walk for shape, walk in self._walks.items() if shape in walkable}
+            self._spent &= set(current.shapes)
+        if not walkable:
             return
 
         subjects = evidence_log.lookalike_subjects(connection)
@@ -251,9 +263,13 @@ class Refill:
                         groups, self._like_turns, self._like_steps, self._random
                     )
                 walk = self._like_walk
+                shape = None
             else:
-                walk = self._walk
+                shape = _next_in_turn(current.shapes, walkable, self._last_shape)
+                self._last_shape = shape
+                walk = self._walks.get(shape, _FRESH)
             _note_call(self._call_times, self._clock.monotonic())
+        searched = walkable if shape is None else (shape,)
         try:
             page = self._wallhaven.search(
                 sorting="random" if walk.subject is None else LIKE_SORTING,
@@ -262,8 +278,8 @@ class Refill:
                 categories=ALL_CATEGORIES,
                 page=walk.page,
                 seed=walk.seed,
-                atleast=_atleast(current.shapes),
-                ratios=_ratios(current.shapes),
+                atleast=_atleast(searched),
+                ratios=_ratios(searched),
             )
         except RateLimited as limited:
             # Wallhaven's own answer beats the default: it knows when it will start answering again.
@@ -282,10 +298,14 @@ class Refill:
             # An answer without the header clears an older count: no header is today's behaviour.
             self._remaining = page.remaining
             self._remaining_at = answered_at
-            if strategy is RefillStrategy.LIKE:
+            if shape is None:
                 self._like_walk = _advance_like_walk(self._like_walk, page)
+            elif page.wallpapers:
+                self._walks[shape] = _advance_walk(walk, page)
             else:
-                self._walk = _advance_walk(self._walk, page)
+                # Below its share and out of pages: what this **Shape** has is all there is.
+                self._walks.pop(shape, None)
+                self._spent.add(shape)
             self._retry_not_before = None
             self._last_error = None
             self._last_error_at = None
@@ -302,6 +322,39 @@ class Refill:
         finally:
             with self._lock:
                 self._running = False
+
+    def start_afresh(self) -> None:
+        """Forget every random walk and every spent mark at the refill's next look: a **Pool reset**'s tail,
+        since what a spent **Shape** had is no longer in the **Pool**.
+
+        A flag rather than the clearing itself, because the walks are the refill thread's: a step in flight
+        when this is called writes its page's outcome afterwards, and the flag, consumed after that, still
+        wins.
+        """
+        with self._lock:
+            self._afresh = True
+
+    def _walkable(self, connection: sqlite3.Connection, current: Settings) -> tuple[Shape, ...]:
+        """The **Shapes** a step may search, in list order: none at target, else those below their share and
+        not spent. `wait` and `step` share it, so the refill idles exactly when a step would search nothing,
+        and both consume `start_afresh` first.
+        """
+        with self._lock:
+            if self._afresh:
+                self._walks.clear()
+                self._spent.clear()
+                self._afresh = False
+        if size(connection) >= current.pool_target_size:
+            return ()
+        held = stock(connection, current.shapes)
+        shares = _shares(current.pool_target_size, len(current.shapes))
+        with self._lock:
+            spent = set(self._spent)
+        return tuple(
+            shape
+            for shape, count, share in zip(current.shapes, held, shares, strict=True)
+            if count < share and shape not in spent
+        )
 
     def _groups(
         self, connection: sqlite3.Connection, subjects: Sequence[str], radius: float
@@ -353,6 +406,20 @@ def _alternated(last: RefillStrategy | None, *, has_subjects: bool) -> RefillStr
     return RefillStrategy.RANDOM if last is None else RefillStrategy.LIKE
 
 
+def _shares(target: int, count: int) -> tuple[int, ...]:
+    """The **Pool target size** split evenly across `count` **Shapes**, the remainder to the first ones: the
+    stock below which a **Shape** is walked. Admission never reads it, so a **Shape** may pass its share."""
+    each, extra = divmod(target, count)
+    return tuple(each + (1 if i < extra else 0) for i in range(count))
+
+
+def _next_in_turn(shapes: Sequence[Shape], walkable: Sequence[Shape], last: Shape | None) -> Shape:
+    """The first walkable **Shape** after the last one walked, in list order and wrapping round; from the
+    top when the last one walked is no longer listed. `walkable` is not empty."""
+    start = shapes.index(last) + 1 if last in shapes else 0
+    return next(shape for shape in (*shapes[start:], *shapes[:start]) if shape in walkable)
+
+
 def similar_groups(similarities: NDArray[np.float32], radius: float) -> list[list[int]]:
     """The lookalike subjects grouped by taste, as indices into a square subjects x subjects matrix
     (ADR 0022).
@@ -372,9 +439,7 @@ def similar_groups(similarities: NDArray[np.float32], radius: float) -> list[lis
 
 
 def _advance_walk(walk: _Walk, page: SearchPage) -> _Walk:
-    """Carry `meta.seed` to the next page of this walk, or start a fresh walk on an empty page."""
-    if not page.wallpapers:
-        return _FRESH
+    """Carry `meta.seed` to the next page of this walk; an empty page is the caller's, as it ends the walk."""
     return replace(walk, seed=page.seed or walk.seed, page=walk.page + 1)
 
 
@@ -469,6 +534,18 @@ def clear(write: sqlite3.Connection) -> int:
 def size(connection: sqlite3.Connection) -> int:
     """How many **Wallpapers** the **Pool** holds."""
     return int(connection.execute("SELECT COUNT(*) FROM pool").fetchone()[0])
+
+
+def stock(connection: sqlite3.Connection, shapes: Sequence[Shape]) -> tuple[int, ...]:
+    """How many **Pool** members each **Shape** holds, in list order. Each counts once, for the first
+    **Shape** it satisfies (`shape_of`), so the counts sum to the members that satisfy any. Derived on every
+    call, never stored: an edited **Shape** would leave a stored one wrong."""
+    counts = [0] * len(shapes)
+    for width, height in connection.execute(_SELECT_POOL_SIZES):
+        index = shape_of(int(width), int(height), shapes)
+        if index is not None:
+            counts[index] += 1
+    return tuple(counts)
 
 
 def breakdown(connection: sqlite3.Connection) -> dict[RefillStrategy, int]:
@@ -584,6 +661,8 @@ ON CONFLICT (wallpaper_id) DO NOTHING
 """
 
 _COUNT_BY_SOURCE = "SELECT source, COUNT(*) FROM pool GROUP BY source"
+
+_SELECT_POOL_SIZES = "SELECT w.width, w.height FROM pool JOIN wallpapers AS w ON w.id = pool.wallpaper_id"
 
 _SELECT_POOL_WALLPAPERS = """
 SELECT w.*

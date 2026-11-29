@@ -583,8 +583,9 @@ class Settings:
         message="Pool target size must be a whole number between {minimum} and {maximum}.",
         section=_POOL,
         label="Pool target size",
-        help="How many filtered wallpapers to keep waiting. The background refill fetches at up to the "
-        "API budget until the pool reaches this, then idles.",
+        help="How many filtered wallpapers to keep waiting, split evenly across the shapes. The background "
+        "refill fetches each shape at up to the API budget until it has its share, and idles once the pool "
+        "reaches this.",
     )
     api_calls_per_minute = _whole(
         default=DEFAULT_API_CALLS_PER_MINUTE,

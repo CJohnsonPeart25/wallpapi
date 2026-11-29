@@ -214,14 +214,16 @@ def reset_pool(modules: Modules) -> PoolReset:
     """Empty the **Pool** and discard the live **Batch** and **Line-up** in one transaction, then evict
     thumbnails (ADR 0025).
 
-    The refill restocks to the **Pool target size** on its next look. Nothing is reconciled: no **Verdict**
-    changes. Eviction comes after the commit, when what was purged is no longer awaited.
+    The refill restocks to the **Pool target size** on its next look, every **Shape** walked afresh: what a
+    spent one had is purged with the rest. Nothing is reconciled: no **Verdict** changes. Eviction comes after
+    the commit, when what was purged is no longer awaited.
     """
     connection = modules.connect()
     with storage.write(connection) as write:
         members = pool.clear(write)
         discarded = batches.discard_live(write)
         lineups_discarded = lineup.discard_live(write)
+    modules.refill.start_afresh()
     eviction = modules.thumbnails.evict(connection, thumbnails.cap_bytes(settings.get(connection)))
     return PoolReset(
         members=members, batches_discarded=discarded, lineups_discarded=lineups_discarded, eviction=eviction

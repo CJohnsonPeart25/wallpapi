@@ -141,7 +141,7 @@ def test_the_refill_searches_with_every_filter_and_the_fixed_masks(rig: Rig) -> 
     }
 
 
-def test_the_search_follows_the_filters_when_they_change(rig: Rig) -> None:
+def test_the_search_follows_a_shape_when_it_changes(rig: Rig) -> None:
     rig.configure(shapes=(Shape(ratios=("21x9",), min_width=1920, min_height=1080),))
 
     rig.step()
@@ -196,6 +196,57 @@ def test_a_wallpaper_failing_a_filter_never_enters_the_pool(
     rig = rig_over(connection, catalogue=catalogue, steps=1)
 
     assert rig.members() == [admitted]
+
+
+LANDSCAPE = Shape(ratios=("16x9",), min_width=2560, min_height=1440)
+PORTRAIT = Shape(ratios=("9x16",), min_width=1080, min_height=1920)
+FULL_HD = Shape(ratios=("16x9",), min_width=1920, min_height=1080)
+WIDE_SEARCH = ("2560x1440", "16x9")
+TALL_SEARCH = ("1080x1920", "9x16")
+"""The `(atleast, ratios)` a random walk sends for `LANDSCAPE` and for `PORTRAIT`."""
+
+
+def tall_catalogue_of(count: int) -> tuple[Wallpaper, ...]:
+    """`count` distinct portrait **Wallpapers**, 2160x3840."""
+    return tuple(wallpaper(f"tall{n:04d}", width=2160, height=3840) for n in range(count))
+
+
+def test_a_wallpaper_satisfying_any_one_shape_enters_the_pool(connection: sqlite3.Connection) -> None:
+    """The portrait is below the landscape **Shape**'s minimum on both axes and above its own, and the
+    square satisfies neither."""
+    rig = rig_over(
+        connection,
+        catalogue=(
+            wallpaper("wide"),
+            wallpaper("tall", width=1440, height=2560),
+            wallpaper("square", width=2560, height=2560),
+        ),
+    )
+    rig.configure(shapes=(LANDSCAPE, PORTRAIT))
+
+    rig.step()
+
+    assert rig.members() == ["wide", "tall"]
+
+
+def test_the_stock_counts_each_member_once_for_the_first_shape_it_satisfies(
+    connection: sqlite3.Connection,
+) -> None:
+    """`wide` satisfies `LANDSCAPE` and `FULL_HD` both, so list order decides where it counts, and the
+    counts always sum to the **Pool**."""
+    rig = rig_over(
+        connection,
+        catalogue=(
+            wallpaper("wide"),
+            wallpaper("small", width=1920, height=1080),
+            wallpaper("tall", width=2160, height=3840),
+        ),
+    )
+    rig.configure(shapes=(LANDSCAPE, PORTRAIT, FULL_HD))
+    rig.step()
+
+    assert pool.stock(connection, (LANDSCAPE, PORTRAIT, FULL_HD)) == (1, 1, 1)
+    assert pool.stock(connection, (FULL_HD, LANDSCAPE, PORTRAIT)) == (2, 0, 1)
 
 
 def test_the_same_wallpaper_met_twice_joins_the_pool_once(connection: sqlite3.Connection) -> None:
@@ -448,14 +499,15 @@ def test_the_status_reports_the_pool_against_its_target_and_whether_the_loop_is_
     ("catalogue_size", "walk"),
     [
         pytest.param(40, [(1, None), (2, "seed-1"), (3, "seed-1")], id="carried across one walk"),
-        pytest.param(4, [(1, None), (2, "seed-1"), (1, None)], id="an empty page starts a fresh one"),
+        pytest.param(4, [(1, None), (2, "seed-1")], id="an empty page ends it and spends the shape"),
     ],
 )
 def test_the_seed_is_carried_across_the_pages_of_one_walk_and_no_further(
     connection: sqlite3.Connection, catalogue_size: int, walk: list[tuple[int, str | None]]
 ) -> None:
     """Without the seed Wallhaven reshuffles on every page; reused across walks, it returns the same
-    **Wallpapers**. An empty page, not `meta.last_page`, is the end of a walk."""
+    **Wallpapers**. An empty page, not `meta.last_page`, is the end of a walk, and with the **Shape** below
+    its share it has seen every **Wallpaper** of that **Shape**: the third step searches nothing."""
     rig = rig_over(connection, catalogue=catalogue_of(catalogue_size), page_size=4, seed="seed-1")
 
     rig.step(3)
@@ -472,6 +524,137 @@ def test_reaching_the_target_ends_the_walk(connection: sqlite3.Connection) -> No
 
     assert rig.wallhaven.searches[-1]["page"] == 1
     assert rig.wallhaven.searches[-1]["seed"] is None
+
+
+# -- one walk per Shape ------------------------------------------------------------------------------
+
+
+def two_shapes(
+    connection: sqlite3.Connection,
+    *,
+    target: int,
+    wide: int = 40,
+    tall: int = 40,
+    like_results: dict[str, tuple[Wallpaper, ...]] | None = None,
+) -> Rig:
+    """`LANDSCAPE` then `PORTRAIT`, four a page, each answered from a catalogue of its own."""
+    rig = rig_over(
+        connection,
+        catalogues={WIDE_SEARCH: catalogue_of(wide, prefix="wide"), TALL_SEARCH: tall_catalogue_of(tall)},
+        page_size=4,
+        target=target,
+        like_results=like_results,
+    )
+    rig.configure(shapes=(LANDSCAPE, PORTRAIT))
+    return rig
+
+
+def walked_shapes(rig: Rig) -> list[tuple[object, object, object]]:
+    """The `(atleast, ratios, page)` of every search, in order."""
+    return [(s["atleast"], s["ratios"], s["page"]) for s in rig.wallhaven.searches]
+
+
+def test_the_refill_walks_each_shape_in_turn_with_its_own_search_to_an_even_split(
+    connection: sqlite3.Connection,
+) -> None:
+    """A target of 16 is a share of 8 each. Each **Shape** pages on through its own walk, in list order."""
+    rig = two_shapes(connection, target=16)
+
+    rig.step(6)
+
+    assert walked_shapes(rig) == [(*WIDE_SEARCH, 1), (*TALL_SEARCH, 1), (*WIDE_SEARCH, 2), (*TALL_SEARCH, 2)]
+    assert pool.stock(connection, (LANDSCAPE, PORTRAIT)) == (8, 8)
+    assert rig.refill.wait() == IDLE_RECHECK_SECONDS
+
+
+def test_a_shape_at_its_share_gives_its_turns_to_the_others(connection: sqlite3.Connection) -> None:
+    """Twelve landscapes from before the portrait **Shape** was added, and a target of 20: the landscape
+    share of 10 is met, so every turn is the portrait's until the **Pool** is at target, and the target caps
+    the whole: the portrait rests below its share."""
+    rig = rig_over(connection, catalogues={WIDE_SEARCH: catalogue_of(40)}, page_size=4, target=20)
+    rig.configure(shapes=(LANDSCAPE,))
+    rig.step(3)
+    rig.wallhaven.catalogues[TALL_SEARCH] = list(tall_catalogue_of(40))
+    rig.configure(shapes=(LANDSCAPE, PORTRAIT))
+
+    rig.step(3)
+
+    assert walked_shapes(rig)[3:] == [(*TALL_SEARCH, 1), (*TALL_SEARCH, 2)]
+    assert pool.stock(connection, (LANDSCAPE, PORTRAIT)) == (12, 8)
+
+
+@pytest.mark.parametrize(
+    ("change", "next_page"),
+    [
+        pytest.param({"batch_size": 4}, (3, "seed-1"), id="any other setting keeps the walk's place"),
+        pytest.param({"shapes": (LANDSCAPE,)}, (1, None), id="an edited shape starts afresh"),
+    ],
+)
+def test_an_edited_shape_starts_a_fresh_walk(
+    connection: sqlite3.Connection, change: dict[str, object], next_page: tuple[int, str | None]
+) -> None:
+    """A seed belongs to one query: carried into an edited **Shape**'s it would page through a shuffle it
+    never started."""
+    rig = rig_over(connection, catalogue=catalogue_of(40), page_size=4, seed="seed-1", steps=2)
+
+    rig.configure(**change)
+    rig.step()
+
+    assert (rig.wallhaven.searches[-1]["page"], rig.wallhaven.searches[-1]["seed"]) == next_page
+
+
+def test_a_spent_shape_is_searched_no_more_and_the_pool_comes_to_rest(connection: sqlite3.Connection) -> None:
+    """Four portraits in all: the portrait walk's second page is empty, so that **Shape** is spent. The
+    landscape share of 8 is met, so nothing is walkable and the **Pool** rests below its target of 16
+    rather than asking Wallhaven again for what it has said is not there."""
+    rig = two_shapes(connection, target=16, tall=4)
+
+    rig.step(8)
+
+    assert walked_shapes(rig) == [(*WIDE_SEARCH, 1), (*TALL_SEARCH, 1), (*WIDE_SEARCH, 2), (*TALL_SEARCH, 2)]
+    assert pool.stock(connection, (LANDSCAPE, PORTRAIT)) == (8, 4)
+    assert rig.refill.wait() == IDLE_RECHECK_SECONDS
+
+
+def test_starting_afresh_mid_search_outlasts_the_page_that_spends_the_shape(tmp_path: Path) -> None:
+    """A **Pool reset** on a request thread while the refill thread waits on the empty page that spends its
+    **Shape**: the reset is the later word, so the next step walks that **Shape** again from a fresh seed."""
+    connections = storage.ThreadConnections(tmp_path / "wallpapi.db")
+    storage.migrate(connections.get())
+    wallhaven = FakeWallhavenClient(catalogue_of(4), page_size=4, seed="seed-1")
+    refill = Refill(connections.get, wallhaven, FakeSimilarities(), FakeClock(FIXED_NOW), SeededRandom(1))
+    refill.step()
+    release = threading.Event()
+    wallhaven.searched.clear()
+    wallhaven.hold_searches = release
+    stepping = threading.Thread(target=refill.step)
+
+    stepping.start()
+    try:
+        assert wallhaven.searched.wait(JOIN_TIMEOUT), "the step should be inside its search"
+        refill.start_afresh()
+    finally:
+        release.set()
+        stepping.join(JOIN_TIMEOUT)
+    refill.step()
+
+    assert [(s["page"], s["seed"]) for s in wallhaven.searches] == [(1, None), (2, "seed-1"), (1, None)]
+
+
+def test_a_like_search_carries_every_walkable_shape(connection: sqlite3.Connection) -> None:
+    """The smallest minimum on each axis and every ratio, so no walkable **Shape** loses a lookalike to the
+    search; the local check sorts them. Once the portrait **Shape** is spent it is left out."""
+    rig = two_shapes(connection, target=1000, tall=0, like_results={"wide0000": catalogue_of(8, prefix="lk")})
+    rig.step()
+    rig.favourite("wide0000")
+
+    rig.step(3)
+
+    assert [(s["query"], s["atleast"], s["ratios"]) for s in rig.wallhaven.searches[1:]] == [
+        ("like:wide0000", "1080x1440", "16x9,9x16"),
+        (None, *TALL_SEARCH),
+        ("like:wide0000", *WIDE_SEARCH),
+    ]
 
 
 @pytest.mark.parametrize("budget", [1, settings.DEFAULT_API_CALLS_PER_MINUTE, CALLS_PER_MINUTE])
@@ -727,9 +910,14 @@ def test_the_status_is_one_snapshot_while_a_step_is_mid_search(tmp_path: Path) -
 def liking(
     connection: sqlite3.Connection, like_results: dict[str, tuple[Wallpaper, ...]], *, page_size: int = 24
 ) -> Rig:
-    """Two random arrivals, `wp0000` and `wp0001`, to favourite."""
+    """Two random arrivals, `wp0000` and `wp0001`, to favourite, from a random walk that never runs dry."""
     return rig_over(
-        connection, catalogue=catalogue_of(2), like_results=like_results, page_size=page_size, steps=1
+        connection,
+        catalogue=catalogue_of(2),
+        like_results=like_results,
+        page_size=page_size,
+        steps=1,
+        endless=True,
     )
 
 
@@ -876,6 +1064,7 @@ def test_every_favourite_gets_a_turn_before_any_is_walked_twice(connection: sqli
         catalogue=catalogue_of(3),
         like_results={"wp0000": (), "wp0001": (), "wp0002": ()},
         steps=1,
+        endless=True,
     )
     rig.favourite("wp0000", "wp0001", "wp0002")
 
@@ -986,7 +1175,12 @@ def walked(rig: Rig) -> list[str]:
 def two_tastes(connection: sqlite3.Connection, like_walks: int) -> list[str]:
     """40 mountain **Favourites** and 5 neon ones, walked `like_walks` times."""
     rig = rig_over(
-        connection, catalogue=catalogue_of(45), page_size=45, steps=1, similarities=tastes(MOUNTAINS, NEON)
+        connection,
+        catalogue=catalogue_of(45),
+        page_size=45,
+        steps=1,
+        similarities=tastes(MOUNTAINS, NEON),
+        endless=True,
     )
     rig.favourite(*MOUNTAINS, *NEON)
     rig.step(2 * like_walks)
@@ -1019,7 +1213,7 @@ def test_within_a_taste_every_subject_has_a_turn_before_any_has_a_second(
 def test_a_new_subject_unlike_the_rest_has_the_next_lookalike_walk(connection: sqlite3.Connection) -> None:
     """Never walked is oldest of all, so a new taste is asked about at once, mid-rotation or not."""
     alike = ("wp0000", "wp0001", "wp0002")
-    rig = rig_over(connection, catalogue=catalogue_of(4), steps=1, similarities=tastes(alike))
+    rig = rig_over(connection, catalogue=catalogue_of(4), steps=1, similarities=tastes(alike), endless=True)
     rig.favourite(*alike)
     rig.step(2)
 
@@ -1040,7 +1234,7 @@ def test_the_similarity_radius_setting_decides_the_groups(
     """`wp0000` and `wp0001` are 0.1 apart: one taste at 0.15, two at 0.05. Read from the setting scoring
     uses, so retuning it retunes both."""
     near = FakeSimilarities({("wp0000", "wp0001"): 0.9, ("wp0001", "wp0000"): 0.9})
-    rig = rig_over(connection, catalogue=catalogue_of(3), steps=1, similarities=near)
+    rig = rig_over(connection, catalogue=catalogue_of(3), steps=1, similarities=near, endless=True)
     rig.configure(similarity_radius=radius)
     rig.favourite("wp0000", "wp0001", "wp0002")
 
@@ -1077,6 +1271,7 @@ def test_the_subjects_are_grouped_once_per_walk_taken_up_and_never_under_the_loc
         catalogue_of(2),
         page_size=2,
         like_results={"wp0000": catalogue_of(6, prefix="la"), "wp0001": catalogue_of(6, prefix="lb")},
+        endless=True,
     )
     clock = FakeClock(FIXED_NOW)
     probe = StatusProbe()

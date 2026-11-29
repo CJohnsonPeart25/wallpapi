@@ -60,9 +60,13 @@ class FakeWallhavenClient:
 
     `seed` is returned as `meta.seed`, and the seed it is given is ignored: Wallhaven reshuffles, and a fake
     that did would make every refill test depend on a shuffle nobody chose. `rate_limited_calls` answers
-    the first N searches 429; `fail_from_call` fails every call from the Nth. `like_results` answers
-    `q=like:<id>`, keyed by that ID, an unnamed one with an empty page. `failing_thumbnails` maps a URL to
-    what fetching it raises and is mutable, so a test can watch a retry. `hold_thumbnails` keeps every
+    the first N searches 429; `fail_from_call` fails every call from the Nth. `catalogues` answers a random
+    search by its `(atleast, ratios)`, as Wallhaven answers each **Shape**'s query with its own results, and
+    any other pair from `catalogue`; the fake filters nothing either way. `endless` starts a random walk's
+    pages over past the end of its catalogue, for a test about something other than a **Shape** running dry:
+    the real catalogue is far larger than a test's, and an empty page spends a **Shape**. `like_results`
+    answers `q=like:<id>`, keyed by that ID, an unnamed one with an empty page. `failing_thumbnails` maps a
+    URL to what fetching it raises and is mutable, so a test can watch a retry. `hold_thumbnails` keeps every
     fetch in flight until a test sets it, and `hold_searches` every search.
     """
 
@@ -78,8 +82,14 @@ class FakeWallhavenClient:
         retry_after: float | None = None,
         remaining: int | None = None,
         like_results: Mapping[str, Sequence[Wallpaper]] | None = None,
+        catalogues: Mapping[tuple[str, str], Sequence[Wallpaper]] | None = None,
+        endless: bool = False,
     ) -> None:
+        self.endless = endless
         self.catalogue: list[Wallpaper] = list(catalogue)
+        self.catalogues: dict[tuple[str, str], list[Wallpaper]] = {
+            key: list(value) for key, value in (catalogues or {}).items()
+        }
         self.like_results: dict[str, list[Wallpaper]] = {
             key: list(value) for key, value in (like_results or {}).items()
         }
@@ -134,7 +144,9 @@ class FakeWallhavenClient:
             raise RateLimited(self.retry_after)
         if self.fail_from_call is not None and len(self.searches) >= self.fail_from_call:
             raise WallhavenUnreachable(f"call {len(self.searches)} was set up to fail")
-        results = self._results_for(query)
+        results = self._results_for(query, atleast, ratios)
+        if self.endless and query is None and results:
+            page = (page - 1) % -(-len(results) // self.page_size) + 1
         start = (page - 1) * self.page_size
         return SearchPage(
             wallpapers=tuple(results[start : start + self.page_size]),
@@ -142,10 +154,10 @@ class FakeWallhavenClient:
             remaining=self.remaining,
         )
 
-    def _results_for(self, query: str | None) -> list[Wallpaper]:
+    def _results_for(self, query: str | None, atleast: str | None, ratios: str | None) -> list[Wallpaper]:
         """Only `like:` is understood, because it is the only expression wallpapi sends."""
         if query is None:
-            return self.catalogue
+            return self.catalogues.get((atleast or "", ratios or ""), self.catalogue)
         if not query.startswith(LIKE_QUERY_PREFIX):
             raise ValueError(f"the fake was not told how to answer {query!r}")
         return self.like_results.get(query.removeprefix(LIKE_QUERY_PREFIX), [])
