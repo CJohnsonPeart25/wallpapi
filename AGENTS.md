@@ -110,5 +110,8 @@ Decided, not built. Defer explicitly; do not quietly forget.
   either against yet (ADR 0028).
 - Showing decided **Wallpapers** again: must answer near-duplicates; dormant pre-marking waits for it.
 - **Dud** build-up in the **Pool**: for now, **Ignore** a page of them and submit, or reset the **Pool**
-  (`reset-pool`, ADR 0025). Not **Ban**: it spreads −100 and grows the **Dud** zone (ADR 0023).
+  (from Settings, or `reset-pool` then a restart so a spent **Shape** is searched again; ADR 0025,
+  ADR 0032). Not **Ban**: it spreads −100 and grows the **Dud** zone (ADR 0023).
+- A **Shape** that runs dry: spent until a restart, an edit of it or a **Pool reset** from Settings;
+  vjs.9's rest until the next day replaces it, and its ceiling the even share (ADR 0032).
 - An outlier guard on the varied **Unknown** draw: the learning loop is the guard for now (ADR 0018).
