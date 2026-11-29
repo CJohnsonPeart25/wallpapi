@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -80,12 +81,23 @@ if sys.platform == "win32":
         finally:
             _put_back(before)
 
+    def _read_back(before: _Shown) -> tuple[int, tuple[int, int], int, dict[str, str]]:
+        """What Windows shows once it has settled: a slideshow put back resumes a moment after the call
+        returns, sometimes seconds after (seen on a real boot), so read again until it matches or time is up.
+        """
+        deadline = time.monotonic() + SETTLE_SECONDS
+        while (after := _read().readable()) != before.readable() and time.monotonic() < deadline:
+            time.sleep(0.25)
+        return after
+
     def _image(path: Path, colour: str) -> Path:
         Image.new("RGB", (64, 36), colour).save(path)
         return path
 
 
 CONTRACT = "WALLPAPI_DESKTOP_CONTRACT"
+
+SETTLE_SECONDS = 10.0
 
 # The marker skips off Windows; each test's first line, an assert of the same, is for the type checker,
 # which then leaves the Windows-only names alone on other platforms.
@@ -104,7 +116,7 @@ def test_what_is_shown_put_back_unchanged_reads_back_as_it_was() -> None:
     with _restored() as before:
         pass
 
-    assert _read().readable() == before.readable()
+    assert _read_back(before) == before.readable()
 
 
 def test_each_display_shows_one_file_then_another_and_the_fit_mode_holds(tmp_path: Path) -> None:
@@ -126,7 +138,7 @@ def test_each_display_shows_one_file_then_another_and_the_fit_mode_holds(tmp_pat
         desktop.set_fit_mode(other)
         assert desktop.fit_mode() is other
 
-    assert _read().readable() == before.readable()
+    assert _read_back(before) == before.readable()
 
 
 def test_a_fresh_thread_lists_the_displays_and_a_refusal_comes_out_as_a_desktop_error(tmp_path: Path) -> None:
@@ -146,4 +158,4 @@ def test_a_fresh_thread_lists_the_displays_and_a_refusal_comes_out_as_a_desktop_
             desktop.show(first.id, tmp_path / "missing.png")
 
     assert listed == [desktop.displays()]
-    assert _read().readable() == before.readable()
+    assert _read_back(before) == before.readable()
