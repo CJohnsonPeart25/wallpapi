@@ -102,8 +102,54 @@ Asked and answered 2026-11-29.
 3. to 12. Decided as recommended in round 3 (they repeated round 2). Question 12: the tray stays in the
    Windows first release.
 
-Also decided: **Linux leaves this spec's build.** The decision stays on record for later: jeepney plus the
-`gsettings` command, not dbus-fast, as the option to explore when GNOME is taken up.
+Also decided: **Linux leaves this spec's build.** Corrected in round 4: no Linux build or tooling choice is
+made. The options are recorded, and the session that takes GNOME up decides, re-researching first.
 
 Asked: Cameron has seen an app built with Electron that appears to serve a web front end, and asked whether
 that would work for wallpapi or whether he is confused. Taken to round 4.
+
+## Round 4
+
+Asked and answered 2026-11-29.
+
+Correction to round 3: Cameron has **not** decided the Linux build or its tooling. The spec records the
+options without a pick, and the session that takes GNOME up decides, after researching again. The options as
+`stack-additions-review.md` and `wallpaper.md` left them on 2026-11-29: GNOME has no per-monitor wallpaper,
+so one stitched image set `spanned` through `org.gnome.desktop.background` (`picture-uri` and
+`picture-uri-dark`); the `gsettings` command to write it; Displays listed from Mutter's `DisplayConfig` over
+D-Bus, through jeepney (the review's lean: blocking API, pure Python), dbus-fast (asyncio or GLib loops
+only, against ADR 0001), dbus-next, sdbus or pydbus, or the `gdbus` command; or listed by Qt instead, if
+PySide6 is in, which needs a real machine to confirm.
+
+Asked: would Electron solve the signing problem? Answered by `spec-desktop` in round 5's message: no.
+
+1. **The journey as a derived ring.** Decided: a ring rebuilt on every addition and removal, never stored,
+   with the current picture stored and Next its neighbour one way round. The rainbow was an example: with
+   512 numbers per image the ring may jump about a fair bit, and Cameron does not see that as a problem now.
+   Stability under a change is the last property, if it is mentioned at all.
+2. **Random and order added.** Widened: random is the same journey idea, with the loop jiggled around on
+   each lap (or each boot); order added is a loop, either stored or read from the database to know what is
+   next. Cameron would like the modes to share one backbone, so there are fewer moving parts, without
+   making a rod for his own back. Taken to round 5.
+3. **Platforms.** Decided: Windows first, macOS second; Linux out of this spec, undecided (above). The stitch
+   fallback drops out with it.
+4. **Dedicated window.** Decided: the default browser stays the UI; pywebview is noted as the later route.
+5. **Test seams.** Confirmed as proposed in round 4.
+
+## Round 5
+
+Asked and answered 2026-11-29.
+
+Fact, given in round 5's message: Electron does not solve signing. Windows and macOS check the signature of
+whatever executable ships, whatever built it; an unsigned Electron app meets the same warnings and blocks,
+and Electron's macOS auto-update needs signing outright.
+
+1. **One backbone.** Decided, in Cameron's words: every mode has the ring model, with different methods of
+   populating it; adding (or removing) a Favourite updates the ring for every mode, which a derived ring does
+   by itself; and all modes share one Next, which gets the next **available** image, handling a missing one.
+   Read as: a Favourite whose Library file is not on disk is passed over, and the Favourite download repairs
+   it; a Display with no available image keeps what it shows.
+2. **Determinism.** Decided: required, random included, which is deterministic given its seed. In practice
+   the seed comes from the clock or the system's random source rather than a fixed value; tests pass a fixed
+   one. Random reshuffles each lap and each boot, keeping a seed and a step count per Display (proposed in
+   round 5, not objected to). Stability under a change is not a requirement.
