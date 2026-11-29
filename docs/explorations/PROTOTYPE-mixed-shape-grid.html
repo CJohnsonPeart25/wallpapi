@@ -6,12 +6,21 @@
   Question: how should the Batch grid and the Line-up show portrait and landscape tiles together, each in its
   real proportions, and what sizing rule does wallpapi.js then follow?
 
-  Four variants on a mock of the real Batch and compare pages, switched by ?variant= and the bar at the
-  bottom (or the arrow keys):
-    A Boxes        every tile the same square cell, the picture fitted whole inside it (letterboxed)
+  Round 2. Round 1 (the commit before) had A Boxes, B Rows, C Equal area, D Bands; Cameron liked B best but
+  found its landscape tiles too big, kept B and C as front-runners, and asked for blocks that tile: two
+  portraits side by side and two landscapes stacked are both near-square, three stacked landscapes are about
+  one portrait. Four variants on a mock of the real Batch and compare pages, switched by ?variant= and the
+  bar at the bottom (or the arrow keys):
     B Rows         justified rows: one height per row, widths by shape, every row filling the width
     C Equal area   every picture the same area, in Batch order, rows centred
-    D Bands        as C, but the Batch grouped by shape: a band of landscape, then a band of portrait
+    E Pairs        portraits paired side by side and landscapes paired stacked, so nearly every cell is
+                   near-square, then the cells in B's justified rows
+    F Mosaic       a slicing tree (photo-collage layout): tiles composed side by side and stacked, recursively,
+                   searched for the tree that best fills the screen with the most even picture sizes
+
+  Every variant keeps each picture's exact proportions: nothing is cropped or letterboxed. Side by side, two
+  shapes a and b make a + b; stacked, 1 / (1/a + 1/b). With the gap the width of any composite is
+  a * height + b * gap, linear, so every size is exact.
 
   The real pico.indigo.min.css and base.css are linked, and the tiles are tile.html's and lineup_view.html's
   markup, so what you see is the app's styling with only the layout swapped. Each tile carries its own
@@ -42,34 +51,40 @@
       /* While a picture loads, its own dominant colour rather than a grey box. */
       .tile img, .lineup-tile img { background-color: var(--c); }
 
-      /* ---- A Boxes: one square cell for every tile, the picture fitted whole inside it ---- */
-      [data-variant="A"] .tile img,
-      [data-variant="A"] .lineup-tile img {
-        aspect-ratio: 1 / 1;
-        object-fit: contain;
-        background-color: var(--pico-card-sectioning-background-color);
-      }
-
-      /* ---- B, C, D: flex rows, each tile its own width; the picture is exactly its shape ---- */
-      :is([data-variant="B"], [data-variant="C"], [data-variant="D"]) ul.batch {
+      /* ---- B, C, E: flex rows, each tile its own width; the picture is exactly its shape ---- */
+      ul.batch { --gap: 0.75rem; gap: var(--gap); }
+      :is([data-variant="B"], [data-variant="C"], [data-variant="E"]) ul.batch {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: center;
       }
-      /* B: flex-grow in proportion to the shape keeps every tile in a row the same height as the row
-         stretches to fill the width. The last row does not stretch: the filler soaks up its slack. */
-      [data-variant="B"] ul.batch { justify-content: flex-start; }
-      [data-variant="B"] ul.batch > li { flex: var(--r) 1 calc(var(--r) * var(--row-h, 200px)); }
-      [data-variant="B"] ul.batch::after { content: ""; flex: 100000 1 0px; }
-      /* C, D: width = scale x sqrt(shape), so width x height = scale squared for every tile. */
-      :is([data-variant="C"], [data-variant="D"]) ul.batch > li {
+      /* B, E: flex-grow in proportion to the shape keeps every tile in a row the same height as the row
+         stretches to fill the width. The last row does not stretch: the filler soaks up its slack. A cell
+         of two (E) carries its composite shape as --grow and its inner gap as --extra gaps. */
+      :is([data-variant="B"], [data-variant="E"]) ul.batch { justify-content: flex-start; align-items: flex-start; }
+      :is([data-variant="B"], [data-variant="E"]) ul.batch > li {
+        flex: var(--grow, var(--r)) 1 calc(var(--grow, var(--r)) * var(--row-h, 200px) + var(--extra, 0) * var(--gap));
+      }
+      :is([data-variant="B"], [data-variant="E"]) ul.batch::after { content: ""; flex: 100000 1 0px; }
+      /* C: width = scale x sqrt(shape), so width x height = scale squared for every tile. */
+      [data-variant="C"] ul.batch > li {
         flex: 0 0 auto;
         width: calc(var(--s, 200px) * var(--sr));
       }
-      /* D: a small label per band, so the grouping reads as deliberate. */
-      .band-label { margin: 0 0 0.25rem; color: var(--pico-muted-color); font-size: 0.75rem; text-align: center; }
-      [data-variant="D"] ul.batch + .band-label { margin-top: 0.25rem; }
+
+      /* ---- E: a cell of two, side by side (portraits) or stacked (landscapes) ---- */
+      li.cell { overflow: visible !important; border-radius: 0 !important; }
+      ul.cell-tiles { display: flex; gap: var(--gap); margin: 0; padding: 0; list-style: none; }
+      li.cell-stack > ul.cell-tiles { flex-direction: column; }
+      li.cell-side > ul.cell-tiles > li { flex: var(--r) 1 0px; min-width: 0; }
+      ul.cell-tiles > li {
+        position: relative; margin: 0; list-style: none; overflow: hidden; border-radius: var(--pico-border-radius);
+      }
+
+      /* ---- F: the tree's positions, absolutely, on a list the height the tree came out ---- */
+      [data-variant="F"] ul.batch { display: block; position: relative; margin-inline: auto; }
+      [data-variant="F"] ul.batch > li { position: absolute; }
 
       /* ---- the Line-up, every variant: CSS only, from sums the server writes onto the list ---- */
       #lineup { container-type: inline-size; }
@@ -83,11 +98,19 @@
         column-gap: var(--gap);
         row-gap: 0;
       }
-      ul.lineup.proto > li.lineup-tile { margin-block: calc(var(--gap) / 2); flex: 0 0 auto; }
+      ul.lineup.proto > li:not(.row-break) { margin-block: calc(var(--gap) / 2); flex: 0 0 auto; }
       ul.lineup.proto > li.row-break { flex-basis: 100%; height: 0; margin: 0; }
-      [data-variant="A"] ul.lineup.proto > li.lineup-tile { width: var(--cell); }
-      [data-variant="B"] ul.lineup.proto > li.lineup-tile { width: calc(var(--r) * var(--h)); }
-      :is([data-variant="C"], [data-variant="D"]) ul.lineup.proto > li.lineup-tile { width: calc(var(--sr) * var(--s)); }
+      :is([data-variant="B"], [data-variant="E"]) ul.lineup.proto > li:not(.row-break) {
+        width: calc(var(--grow, var(--r)) * var(--h) + var(--extra, 0) * var(--gap));
+      }
+      [data-variant="C"] ul.lineup.proto > li.lineup-tile { width: calc(var(--sr) * var(--s)); }
+      /* F: the server's tree, every position k * H + c * gap, with H = min(the height there is, the width
+         there is over the tree's shape). Written into each tile's style; no script. */
+      [data-variant="F"] ul.lineup.proto {
+        display: block; position: relative; margin-inline: auto;
+        width: calc(var(--fa) * var(--H) + var(--fb) * var(--gap)); height: var(--H);
+      }
+      [data-variant="F"] ul.lineup.proto > li.lineup-tile { position: absolute; margin: 0; }
 
       /* ================= prototype chrome: not part of any design ================= */
       #proto-bar {
@@ -154,11 +177,6 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
     <script>
       "use strict";
       const VARIANTS = {
-        A: {
-          name: "Boxes",
-          batch: "wallpapi.js as today, with --tile-ratio 1/1: the fewest columns whose square cells fit one screen. Pictures letterboxed (contain).",
-          lineup: "CSS only, as today: columns by Line-up size, square cells.",
-        },
         B: {
           name: "Rows",
           batch: "wallpapi.js picks one number, --row-h: the tallest row height whose justified rows fit one screen. CSS does the rest (flex-grow = shape).",
@@ -169,10 +187,15 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
           batch: "wallpapi.js picks one number, --s: the largest scale whose equal-area tiles, in Batch order, fit one screen. Tile width = s·√shape.",
           lineup: "CSS only: s = min over rows of (width − gaps) / Σ √shape, and (height − gaps) / Σ rows' tallest 1/√shape; the server writes the sums.",
         },
-        D: {
-          name: "Bands",
-          batch: "As C, but the Batch is grouped by shape (the template loops once per shape). wallpapi.js picks --s for both bands together.",
-          lineup: "As C, with the Line-up ordered landscape first, so the number keys follow the bands.",
+        E: {
+          name: "Pairs",
+          batch: "The template pairs tiles into cells (two portraits side by side, two landscapes stacked, an odd one alone); wallpapi.js picks --row-h as in B.",
+          lineup: "CSS only, as B over the cells: rows of cells by cell count; the server writes the sums.",
+        },
+        F: {
+          name: "Mosaic",
+          batch: "wallpapi.js searches slicing trees for this window (fill × evenness) and writes every tile's position: it lays the grid out, not just sizes it.",
+          lineup: "CSS only: the server picks the tree for an assumed 2.4:1 room and writes each position as k·H + c·gap; CSS scales H to the window.",
         },
       };
       const KEYS = Object.keys(VARIANTS);
@@ -186,7 +209,7 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
       /* ---------- state, in the URL so a view is shareable and survives a reload ---------- */
       const params = new URLSearchParams(location.search);
       const state = {
-        variant: KEYS.includes(params.get("variant")) ? params.get("variant") : "A",
+        variant: KEYS.includes(params.get("variant")) ? params.get("variant") : "E",
         page: params.get("page") === "compare" ? "compare" : "batch",
         n: +params.get("n") || 8,
         lineup: +params.get("lineup") || 4,
@@ -229,9 +252,190 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
           zone: ZONES[Math.floor(rand() * ZONES.length)],
         }));
       }
-      // D groups by shape, landscape first; elsewhere the order is the draw's.
-      function banded(wallpapers) {
-        return [wallpapers.filter((w) => w.r >= 1), wallpapers.filter((w) => w.r < 1)];
+      /* ---------- E: cells of two ---------- */
+      // In draw order, each tile takes the next unused tile of its own shape as its partner. An odd
+      // portrait stands alone (it is the size of a paired one); an odd landscape joins the last landscape
+      // pair as a stack of three, about one portrait's shape, rather than stand alone at full row height.
+      // Side by side the cell's shape is a + b, with one gap inside; stacked it is 1 / (1/a + 1/b + ...),
+      // and each inner gap costs a * gap of width at a given height.
+      function single(w) { return { kind: "single", tiles: [w], grow: w.r, extra: 0 }; }
+      function pairUp(wallpapers) {
+        const used = new Set();
+        const cells = [];
+        wallpapers.forEach((w, i) => {
+          if (used.has(i)) return;
+          used.add(i);
+          const j = wallpapers.findIndex((o, k) => k > i && !used.has(k) && (o.r >= 1) === (w.r >= 1));
+          if (j < 0) {
+            const stack = w.r >= 1 && cells.filter((c) => c.kind === "stack").pop();
+            if (!stack) return cells.push(single(w));
+            stack.tiles.push(w);
+            stack.grow = 1 / stack.tiles.reduce((s, t) => s + 1 / t.r, 0);
+            stack.extra = -2 * stack.grow;
+            return;
+          }
+          used.add(j);
+          const o = wallpapers[j];
+          if (w.r < 1) return cells.push({ kind: "side", tiles: [w, o], grow: w.r + o.r, extra: 1 });
+          const a = 1 / (1 / w.r + 1 / o.r);
+          cells.push({ kind: "stack", tiles: [w, o], grow: a, extra: -a });
+        });
+        return cells;
+      }
+      function cellHtml(cell, tile) {
+        if (cell.kind === "single") return tile(cell.tiles[0]);
+        return `<li class="cell cell-${cell.kind}" style="--grow: ${cell.grow.toFixed(4)}; --extra: ${cell.extra.toFixed(4)}">
+          <ul class="cell-tiles">${cell.tiles.map((w) => tile(w)).join("")}</ul></li>`;
+      }
+
+      /* ---------- F: slicing trees, the photo-collage layout ---------- */
+      /*
+        A node is a tile, or two nodes side by side or stacked. Its width is a * height + b * gap: a tile is
+        (r, 0); side by side (a1 + a2, b1 + b2 + 1); stacked a = 1 / (1/a1 + 1/a2), b = a (b1/a1 + b2/a2 − 1).
+        So the root's shape says how big the whole tree can be in the room, and every position below it is
+        k * H + c * gap for the root height H: exact, no cropping.
+      */
+      function annotate(node) {
+        if (node.leaf) return (node.shape = [node.leaf.r, 0]);
+        const [a1, b1] = annotate(node.kids[0]);
+        const [a2, b2] = annotate(node.kids[1]);
+        if (node.side) return (node.shape = [a1 + a2, b1 + b2 + 1]);
+        const a = 1 / (1 / a1 + 1 / a2);
+        return (node.shape = [a, a * (b1 / a1 + b2 / a2 - 1)]);
+      }
+      // Forms [k, c] mean k * H + c * gap.
+      const form = {
+        add: (p, q) => [p[0] + q[0], p[1] + q[1]],
+        scale: (p, s) => [p[0] * s, p[1] * s],
+        plus: (p, c) => [p[0], p[1] + c],
+        width: (node, h) => form.plus(form.scale(h, node.shape[0]), node.shape[1]),
+      };
+      function place(node, x, y, h, out) {
+        if (node.leaf) return out.push({ w: node.leaf, x, y, h, width: form.width(node, h) });
+        const [one, two] = node.kids;
+        if (node.side) {
+          place(one, x, y, h, out);
+          place(two, form.plus(form.add(x, form.width(one, h)), 1), y, h, out);
+          return;
+        }
+        const W = form.width(node, h);
+        const h1 = form.scale(form.plus(W, -one.shape[1]), 1 / one.shape[0]);
+        const h2 = form.scale(form.plus(W, -two.shape[1]), 1 / two.shape[0]);
+        place(one, x, y, h1, out);
+        place(two, x, form.plus(form.add(y, h1), 1), h2, out);
+      }
+      // The root height that fits the room, and the picture areas at it.
+      function rootHeight(tree, room) {
+        const [a, b] = tree.shape;
+        return Math.min(room.H, (room.W - b * room.g) / a);
+      }
+      function areas(node, h, g, out) {
+        if (node.leaf) return out.push(node.leaf.r * h * h);
+        if (node.side) { areas(node.kids[0], h, g, out); areas(node.kids[1], h, g, out); return; }
+        const W = node.shape[0] * h + node.shape[1] * g;
+        for (const kid of node.kids) areas(kid, (W - kid.shape[1] * g) / kid.shape[0], g, out);
+      }
+      // What a tree is worth: how much of the room its pictures cover, times how even they are in size,
+      // as exp(−EVENNESS × the spread of log areas): smooth, so every small improvement counts.
+      function score(tree, room) {
+        annotate(tree);
+        const H = rootHeight(tree, room);
+        const list = [];
+        areas(tree, H, room.g, list);
+        if (Math.min(...list) <= 0) return 0;
+        const used = list.reduce((s, a) => s + a, 0);
+        const logs = list.map(Math.log);
+        const mean = logs.reduce((s, x) => s + x, 0) / logs.length;
+        const spread = Math.sqrt(logs.reduce((s, x) => s + (x - mean) ** 2, 0) / logs.length);
+        return (used / (room.W * room.H)) * Math.exp(-EVENNESS * spread);
+      }
+      let EVENNESS = 2;
+      /*
+        A first tree built top down: a room wider than tall is cut side by side, a taller one stacked, the
+        tiles split in half, each half given its share of the room. Portraits are dealt to the tall rooms
+        because the tiles go in the order given, and the orders tried put them together or spread them.
+      */
+      function builtTree(tiles, T) {
+        if (tiles.length === 1) return { leaf: tiles[0] };
+        const n = tiles.length, k = Math.floor(n / 2);
+        const side = T >= 1;
+        const [t1, t2] = side ? [T * k / n, T * (n - k) / n] : [T * n / k, T * n / (n - k)];
+        return { side, kids: [builtTree(tiles.slice(0, k), t1), builtTree(tiles.slice(k), t2)] };
+      }
+      function clone(node) {
+        return node.leaf ? { leaf: node.leaf } : { side: node.side, kids: [clone(node.kids[0]), clone(node.kids[1])] };
+      }
+      function nodesOf(node, inner, leaves) {
+        if (node.leaf) leaves.push(node);
+        else { inner.push(node); nodesOf(node.kids[0], inner, leaves); nodesOf(node.kids[1], inner, leaves); }
+      }
+      // One random change: flip a cut, swap two tiles, or rotate a node (regroup (a b) c as a (b c)).
+      function mutate(tree, rand) {
+        const inner = [], leaves = [];
+        nodesOf(tree, inner, leaves);
+        const pick = (list) => list[Math.floor(rand() * list.length)];
+        const roll = rand();
+        if (roll < 0.4) { const node = pick(inner); node.side = !node.side; return; }
+        if (roll < 0.8) { const p = pick(leaves), q = pick(leaves); [p.leaf, q.leaf] = [q.leaf, p.leaf]; return; }
+        const node = pick(inner);
+        const [l, r] = node.kids;
+        if (!l.leaf) node.kids = [l.kids[0], { side: l.side, kids: [l.kids[1], r] }];
+        else if (!r.leaf) node.kids = [{ side: r.side, kids: [l, r.kids[0]] }, r.kids[1]];
+      }
+      /*
+        E's cells as a tree: rows stacked, each row its cells side by side, the cells split into rows of
+        about equal width. Every row count is a seed, so the search starts from the best Pairs layout and
+        can only improve on it.
+      */
+      function cellNode(cell) {
+        if (cell.kind === "single") return { leaf: cell.tiles[0] };
+        return chain(cell.tiles.map((w) => ({ leaf: w })), cell.kind === "side");
+      }
+      function chain(nodes, side) {
+        return nodes.reduce((acc, node) => (acc ? { side, kids: [acc, node] } : node), null);
+      }
+      function rowsTree(cells, rowCount) {
+        const total = cells.reduce((s, c) => s + c.grow, 0);
+        const rows = [[]];
+        let width = 0;
+        for (const cell of cells) {
+          if (width >= (total / rowCount) * rows.length && rows.length < rowCount) rows.push([]);
+          rows[rows.length - 1].push(cellNode(cell));
+          width += cell.grow;
+        }
+        return chain(rows.filter((r) => r.length).map((r) => chain(r, true)), false);
+      }
+      // Seeds from builtTree on three orders and from Pairs' rows, then simulated annealing from the best.
+      function searchTree(tiles, room, rand) {
+        const T = room.W / room.H;
+        const land = tiles.filter((w) => w.r >= 1), port = tiles.filter((w) => w.r < 1);
+        const spread = [];
+        for (let i = 0, j = 0; i < land.length || j < port.length;) {
+          if (j < port.length && (i >= land.length || j / port.length <= i / land.length)) spread.push(port[j++]);
+          else spread.push(land[i++]);
+        }
+        let best = null, bestScore = -1;
+        const cells = pairUp(tiles);
+        const seeds = [tiles, port.concat(land), spread].map((order) => builtTree(order, T));
+        for (let rows = 1; rows <= cells.length; rows++) seeds.push(rowsTree(cells, rows));
+        for (const tree of seeds) {
+          const s = score(tree, room);
+          if (s > bestScore) { best = tree; bestScore = s; }
+        }
+        let cur = clone(best), curScore = bestScore;
+        const steps = tiles.length > 1 ? 3000 + 200 * tiles.length : 0;
+        for (let i = 0; i < steps; i++) {
+          const temperature = 0.03 * (1 - i / steps) + 0.0005;
+          const next = clone(cur);
+          mutate(next, rand);
+          const s = score(next, room);
+          if (s >= curScore || rand() < Math.exp((s - curScore) / temperature)) {
+            cur = next; curScore = s;
+            if (s > bestScore) { best = clone(next); bestScore = s; }
+          }
+        }
+        annotate(best);
+        return { tree: best, score: bestScore };
       }
 
       /* ---------- the markup: tile.html's and lineup_view.html's, with the shape on each tile ---------- */
@@ -254,15 +458,10 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
         const bulk = ["favourite", "like", "ban", ""].map((v) =>
           `<button type="button" class="bulk-verdict outline secondary" data-bulk-verdict="${v}">${v ? v + " all" : "clear all"}</button>`
         ).join("");
-        let lists;
-        if (state.variant === "D") {
-          lists = banded(wallpapers).filter((band) => band.length).map((band) =>
-            `<p class="band-label">${band[0].r >= 1 ? "landscape" : "portrait"} · ${band.length}</p>
-             <ul class="batch">${band.map(tileHtml).join("")}</ul>`
-          ).join("");
-        } else {
-          lists = `<ul class="batch">${wallpapers.map(tileHtml).join("")}</ul>`;
-        }
+        const items = state.variant === "E"
+          ? pairUp(wallpapers).map((cell) => cellHtml(cell, tileHtml)).join("")
+          : wallpapers.map(tileHtml).join("");
+        const lists = `<ul class="batch">${items}</ul>`;
         return `<div id="batch-banner"></div><div id="batch"><section id="batch-grid">
           <div class="bulk" role="group">${bulk}</div>${lists}</section></div>`;
       }
@@ -272,38 +471,57 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
         and the rows (by Line-up size, as today), so it can write one CSS expression per variant and leave
         the viewport to CSS: 100cqw is #lineup's width, the height is today's 100vh − 15rem.
       */
-      function lineupSizing(wallpapers) {
-        const columns = LINEUP_COLUMNS[wallpapers.length];
+      const LINEUP_H = "(100vh - 15rem - var(--proto-bar, 0px))";
+      const LINEUP_ROOM = { W: 2.4, H: 1, g: 0.012 }; // F: the room the server assumes, as width over height
+      // Units are tiles (B, C) or cells (E). Rows by Line-up size as today, or for cells by their count.
+      function lineupRows(units) {
+        const columns = state.variant === "E"
+          ? (units.length <= 3 ? units.length : Math.ceil(units.length / 2))
+          : LINEUP_COLUMNS[units.length];
         const rows = [];
-        for (let at = 0; at < wallpapers.length; at += columns) rows.push(wallpapers.slice(at, at + columns));
-        const H = `(100vh - 15rem - var(--proto-bar, 0px) - ${rows.length} * var(--gap))`;
-        const across = (row, sum) => `calc((100cqw - ${row.length - 1} * var(--gap)) / ${sum.toFixed(4)})`;
-        const v = state.variant;
-        if (v === "A") {
-          return { rows, css: `--cell: min(calc((100cqw - ${columns - 1} * var(--gap)) / ${columns}), calc(${H} / ${rows.length}))` };
-        }
-        if (v === "B") {
-          const terms = rows.map((row) => across(row, row.reduce((s, w) => s + w.r, 0)));
-          return { rows, css: `--h: min(${terms.join(", ")}, calc(${H} / ${rows.length}))` };
-        }
-        const terms = rows.map((row) => across(row, row.reduce((s, w) => s + Math.sqrt(w.r), 0)));
-        const tall = rows.reduce((s, row) => s + Math.max(...row.map((w) => 1 / Math.sqrt(w.r))), 0);
-        return { rows, css: `--s: min(${terms.join(", ")}, calc(${H} / ${tall.toFixed(4)}))` };
+        for (let at = 0; at < units.length; at += columns) rows.push(units.slice(at, at + columns));
+        return rows;
       }
+      function lineupSizing(rows) {
+        const H = `(${LINEUP_H} - ${rows.length} * var(--gap))`;
+        const across = (gaps, sum) => `calc((100cqw - ${gaps.toFixed(4)} * var(--gap)) / ${sum.toFixed(4)})`;
+        if (state.variant === "C") {
+          const terms = rows.map((row) => across(row.length - 1, row.reduce((s, u) => s + Math.sqrt(u.grow), 0)));
+          const tall = rows.reduce((s, row) => s + Math.max(...row.map((u) => 1 / Math.sqrt(u.grow))), 0);
+          return `--s: min(${terms.join(", ")}, calc(${H} / ${tall.toFixed(4)}))`;
+        }
+        const terms = rows.map((row) => across(
+          row.length - 1 + row.reduce((s, u) => s + u.extra, 0), row.reduce((s, u) => s + u.grow, 0)));
+        return `--h: min(${terms.join(", ")}, calc(${H} / ${rows.length}))`;
+      }
+      const calcOf = ([k, c]) => `calc(${k.toFixed(5)} * var(--H) + ${c.toFixed(4)} * var(--gap))`;
       function lineupHtml(wallpapers) {
-        if (state.variant === "D") wallpapers = banded(wallpapers).flat();
-        const { rows, css } = lineupSizing(wallpapers);
         let index = 0;
-        const items = rows.map((row) => row.map((w) => {
+        const tile = (w, position = "") => {
           index += 1;
           const starred = drafts.get(w.id) === "favourite";
-          return `<li class="lineup-tile" style="${shapeVars(w)}">
+          return `<li class="lineup-tile" style="${shapeVars(w)}${position}">
             <button type="button" class="pick" data-key="${index}" aria-label="Pick ${index}">
               <img src="${w.url}" alt="" /><kbd class="key">${index}</kbd>
             </button>
             <button type="button" class="star" data-wallpaper-id="${w.id}" aria-pressed="${starred}">favourite</button>
           </li>`;
-        }).join("")).join(`<li class="row-break" aria-hidden="true"></li>`);
+        };
+        let css, items;
+        if (state.variant === "F") {
+          const { tree } = searchTree(wallpapers, LINEUP_ROOM, rng(state.seed * 31 + wallpapers.length));
+          const out = [];
+          place(tree, [0, 0], [0, 0], [1, 0], out);
+          const [a, b] = tree.shape;
+          css = `--fa: ${a.toFixed(5)}; --fb: ${b.toFixed(4)}; --H: min(${LINEUP_H}, calc((100cqw - ${b.toFixed(4)} * var(--gap)) / ${a.toFixed(5)}))`;
+          items = out.map((o) => tile(o.w, `; left: ${calcOf(o.x)}; top: ${calcOf(o.y)}; width: ${calcOf(o.width)}`)).join("");
+        } else {
+          const units = state.variant === "E" ? pairUp(wallpapers) : wallpapers.map(single);
+          const rows = lineupRows(units);
+          css = lineupSizing(rows);
+          items = rows.map((row) => row.map((u) => cellHtml(u, tile)).join(""))
+            .join(`<li class="row-break" aria-hidden="true"></li>`);
+        }
         return `<nav aria-label="Instrument" class="instruments"><ul>
             <li><a href="#" aria-current="page">pick</a></li><li><a href="#">order</a></li><li><a href="#">gauntlet</a></li>
           </ul></nav>
@@ -336,27 +554,35 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
         };
       }
 
-      // A: today's wallpapi.js, word for word, with an aspect of 1.
-      function fitBoxes() {
+      /*
+        F: wallpapi.js lays the grid out. It searches trees for this window's room and writes each tile's
+        left, top and width (the height follows from the tile's own --tile-ratio). Seeded by the draw and
+        the room, so the same window gives the same layout.
+      */
+      function fitMosaic() {
         const grid = document.querySelector("ul.batch");
-        const tiles = grid.children.length;
+        grid.style.width = ""; grid.style.height = "";
         const { width, height, gap } = available(grid);
-        let layout = null;
-        for (let columns = 1; columns <= tiles && !layout; columns++) {
-          const rows = Math.ceil(tiles / columns);
-          const cell = (width - gap * (columns - 1)) / columns;
-          if (rows * cell + gap * (rows - 1) <= height) layout = { columns, rows, empty: columns * rows - tiles };
+        const room = { W: width, H: Math.max(height, 120), g: gap };
+        const started = performance.now();
+        const rand = rng(state.seed * 31 + current.length + Math.round(width / 40) * 1000 + Math.round(height / 40));
+        const { tree, score: worth } = searchTree(current, room, rand);
+        const ms = Math.round(performance.now() - started);
+        const H = rootHeight(tree, room);
+        const at = ([k, c]) => k * H + c * gap;
+        const out = [];
+        place(tree, [0, 0], [0, 0], [1, 0], out);
+        for (const o of out) {
+          const li = grid.querySelector(`[data-wallpaper-id="${o.w.id}"]`);
+          li.style.left = at(o.x) + "px"; li.style.top = at(o.y) + "px"; li.style.width = at(o.width) + "px";
         }
-        layout = layout || { columns: tiles, rows: 1, empty: 0 };
-        grid.style.gridTemplateColumns = `repeat(${layout.columns}, minmax(0, 1fr))`;
-        for (const li of grid.children) li.style.gridColumnStart = "";
-        const first = grid.children[tiles - (tiles % layout.columns || layout.columns)];
-        if (layout.empty > 0 && first) first.style.gridColumnStart = String(Math.floor(layout.empty / 2) + 1);
-        return `columns ${layout.columns} · rows ${layout.rows}`;
+        grid.style.height = H + "px";
+        grid.style.width = tree.shape[0] * H + tree.shape[1] * gap + "px";
+        return `tree score ${worth.toFixed(3)} · searched in ${ms} ms`;
       }
 
       /*
-        B, C, D: one CSS variable, stepped down from a screen's height until the laid-out grid fits. The
+        B, C, E: one CSS variable, stepped down from a screen's height until the laid-out grid fits. The
         browser does the layout; this only asks it, so the rule is "the biggest tiles that fit" whatever
         the shapes. 2% steps: at most ~150 layouts, a few milliseconds for 64 tiles.
       */
@@ -379,36 +605,39 @@ const PORTRAIT = [["6lw16w",3978,7087,"6l/6lw16w.jpg","#424153"],["lyypwr",3240,
       function fit() {
         if (state.page !== "batch") return;
         const v = state.variant;
-        const how = v === "A" ? fitBoxes() : v === "B" ? fitByScale("--row-h") : fitByScale("--s");
+        const how = v === "F" ? fitMosaic() : v === "C" ? fitByScale("--s") : fitByScale("--row-h");
         readout(how);
       }
 
       /* ---------- what the variant came out as: the numbers to judge it by ---------- */
       function pictureRect(li) {
-        const img = li.querySelector("img");
-        const box = img.getBoundingClientRect();
-        if (state.variant !== "A") return { w: box.width, h: box.height };
-        const r = parseFloat(getComputedStyle(li).getPropertyValue("--r"));
-        return r >= 1 ? { w: box.width, h: box.width / r } : { w: box.height * r, h: box.height };
+        const box = li.querySelector("img").getBoundingClientRect();
+        return { w: box.width, h: box.height };
       }
       function readout(how) {
         const tiles = [...document.querySelectorAll("li.tile, li.lineup-tile")];
         if (!tiles.length) return;
-        const land = tiles.find((li) => parseFloat(getComputedStyle(li).getPropertyValue("--r")) >= 1);
-        const port = tiles.find((li) => parseFloat(getComputedStyle(li).getPropertyValue("--r")) < 1);
-        const fmt = (li) => { if (!li) return "—"; const p = pictureRect(li); return `${Math.round(p.w)}×${Math.round(p.h)}`; };
+        const isLand = (li) => parseFloat(getComputedStyle(li).getPropertyValue("--r")) >= 1;
         const area = (li) => { const p = pictureRect(li); return p.w * p.h; };
-        const ratio = land && port ? ` · portrait/landscape area ${(area(port) / area(land)).toFixed(2)}` : "";
-        const tops = new Set(tiles.map((li) => Math.round(li.getBoundingClientRect().top)));
+        const mean = (list) => list.reduce((s, li) => s + area(li), 0) / list.length;
+        const land = tiles.filter(isLand), port = tiles.filter((li) => !isLand(li));
+        const size = (list) => {
+          if (!list.length) return "—";
+          const p = pictureRect(list[0]);
+          return `${Math.round(p.w)}×${Math.round(p.h)}`;
+        };
+        const ratio = land.length && port.length ? ` · portrait/landscape mean area ${(mean(port) / mean(land)).toFixed(2)}` : "";
+        const all = tiles.map(area);
+        const spread = ` · smallest/largest ${(Math.min(...all) / Math.max(...all)).toFixed(2)}`;
         const lists = document.querySelectorAll("ul.batch, ul.lineup");
         const top = lists[0].getBoundingClientRect().top;
         const bar = document.getElementById("proto-bar").getBoundingClientRect().height + 12;
-        const room = (innerHeight - top - bar) * lists[0].clientWidth;
-        const used = tiles.reduce((s, li) => s + area(li), 0);
-        const last = lists[lists.length - 1].getBoundingClientRect().bottom;
-        const scrolls = last > innerHeight - bar ? " · SCROLLS" : "";
+        const room = (innerHeight - top - bar) * lists[0].parentElement.clientWidth;
+        const used = all.reduce((s, a) => s + a, 0);
+        const last = Math.max(...tiles.map((li) => li.getBoundingClientRect().bottom));
+        const scrolls = last > innerHeight - bar + 1 ? " · SCROLLS" : "";
         document.getElementById("readout").textContent =
-          `${how} · rows ${tops.size} · landscape ${fmt(land)} · portrait ${fmt(port)}${ratio} · pictures cover ${Math.round(100 * used / room)}% of the room${scrolls} · viewport ${innerWidth}×${innerHeight}`;
+          `${how} · landscape ${size(land)} · portrait ${size(port)}${ratio}${spread} · pictures cover ${Math.round(100 * used / room)}% of the room${scrolls} · viewport ${innerWidth}×${innerHeight}`;
       }
 
       /* ---------- render and wire ---------- */
