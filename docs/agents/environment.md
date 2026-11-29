@@ -11,10 +11,10 @@ reports it.
   its output; the summary marks the failed check. One test: `uv run pytest tests/<file>.py::<name>`.
 - The hooks install on a clone's first `uv run lefthook ...` (or `uv run lefthook install`) and every worktree
   shares them. Never skip them (`--no-verify`, `LEFTHOOK=0`); fix what they report.
-- Some tests skip by platform, and any other skip is a fault. Windows: "5 skipped" on an account without
-  Developer Mode, the symlink tests (Windows refuses symlinks without it) and the two Desktop contract tests;
-  "2 skipped" on the CI job, whose account may make symlinks. Linux: "6 skipped", the three junction tests,
-  the case-insensitive path test and the contract tests, all Windows-only.
+- Some tests skip by platform, and any other skip is a fault. Windows: "6 skipped" on an account without
+  Developer Mode, the symlink tests (Windows refuses symlinks without it) and the three Desktop contract
+  tests; "3 skipped" on the CI job, whose account may make symlinks. Linux: "7 skipped", the three junction
+  tests, the case-insensitive path test and the contract tests, all Windows-only.
 - The Desktop contract tests (`tests/test_desktop_windows.py`) change the real wallpaper and put it back. They
   run only on Windows with `WALLPAPI_DESKTOP_CONTRACT=1`; set it only when the brief asks.
 - Write and edit files with the harness's file tools, never shell heredocs: quotes inside them break the shell

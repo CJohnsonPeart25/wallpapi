@@ -17,6 +17,7 @@ import sys
 assert sys.platform == "win32"
 
 import traceback
+from _ctypes import COMError
 from collections.abc import Callable
 from ctypes import HRESULT, POINTER, byref, c_uint
 from ctypes.wintypes import BOOL, DWORD, LPCWSTR, LPWSTR, RECT, UINT
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Final
 
 import comtypes
 import comtypes.client
-from comtypes import COMMETHOD, GUID, COMError, IUnknown
+from comtypes import COMMETHOD, GUID, IUnknown
 
 from wallpapi.desktop import DesktopError, Display, FitMode
 

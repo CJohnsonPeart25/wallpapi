@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ if sys.platform == "win32":
     from comtypes import IUnknown
     from PIL import Image
 
-    from wallpapi.desktop import FitMode
+    from wallpapi.desktop import DesktopError, Display, FitMode
     from wallpapi.desktop_windows import SLIDESHOW, IDesktopWallpaper, WindowsDesktop, using_desktop_wallpaper
 
     @dataclass(frozen=True)
@@ -125,4 +126,24 @@ def test_each_display_shows_one_file_then_another_and_the_fit_mode_holds(tmp_pat
         desktop.set_fit_mode(other)
         assert desktop.fit_mode() is other
 
+    assert _read().readable() == before.readable()
+
+
+def test_a_fresh_thread_lists_the_displays_and_a_refusal_comes_out_as_a_desktop_error(tmp_path: Path) -> None:
+    """The rotation calls from its own thread, which never initialised COM; and it retries a refused show.
+    Windows refuses a missing file. It does not refuse a monitor id it does not know: it ignores the call."""
+    assert sys.platform == "win32"
+    _skip_unless_opted_in()
+    desktop = WindowsDesktop()
+    listed: list[tuple[Display, ...]] = []
+
+    with _restored() as before:
+        thread = threading.Thread(target=lambda: listed.append(desktop.displays()))
+        thread.start()
+        thread.join(timeout=10)
+        (first, *_) = listed[0]
+        with pytest.raises(DesktopError):
+            desktop.show(first.id, tmp_path / "missing.png")
+
+    assert listed == [desktop.displays()]
     assert _read().readable() == before.readable()
