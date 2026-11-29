@@ -46,6 +46,7 @@ from wallpapi.taste.pick import PICK_V1
 from wallpapi.taste.ranking import rank
 from wallpapi.taste.reductions import evidence
 from wallpapi.taste.rng import SeededRandom
+from wallpapi.taste.shape import Shape
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, VERDICT_GRID_V1, GridResponse, TileResponse
 from wallpapi.taste.verdict_grid import Verdict as GridVerdict
 
@@ -1244,7 +1245,7 @@ def test_pruning_leaves_the_live_batch_and_its_drafts_alone(rig: BatchesRig) -> 
     rig.set_draft(first.id, marked, Verdict.FAVOURITE)
 
     with storage.write(rig.connection) as write:
-        updated = settings.update(write, allowed_ratios="1x1")
+        updated = settings.update(write, shapes=(Shape(ratios=("1x1",), min_width=0, min_height=0),))
         assert isinstance(updated, settings.Settings)
         pool.prune(write, updated)
 

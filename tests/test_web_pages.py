@@ -480,10 +480,10 @@ def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     with serving(harness) as client:
         page = client.get("/settings").text
 
-    for field, value in (("batch_size", "12"), ("min_width", "2560"), ("allowed_ratios", "16x9,16x10,21x9")):
+    for field, value in (("batch_size", "12"), ("min_favourites", "10")):
         assert f'name="{field}"' in page
         assert f'value="{value}"' in page
-    for field in ("min_height", "min_favourites", "pool_target_size"):
+    for field in ("lineup_size", "pool_target_size"):
         assert f'name="{field}"' in page
     budget = ('name="api_calls_per_minute"', 'min="1"', 'max="45"', 'step="1"', 'value="35"')
     assert re.search(r"\s+".join(budget), page), "the API budget renders from its descriptor"

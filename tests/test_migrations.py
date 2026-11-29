@@ -27,6 +27,7 @@ from wallpapi import evidence_log, lineup, pool, settings, storage
 from wallpapi.batches import zone_of
 from wallpapi.model import Verdict, Zone
 from wallpapi.settings import (
+    DEFAULT_SHAPES,
     RETUNED_SIMILARITY_RADIUS,
     SUPERSEDED_POOL_TARGET_SIZE,
     SUPERSEDED_SIMILARITY_RADIUS,
@@ -35,6 +36,7 @@ from wallpapi.taste.clock import iso_utc
 from wallpapi.taste.evidence import AbsoluteEvidence
 from wallpapi.taste.judgement import Judgement, Shown
 from wallpapi.taste.ranking import rank
+from wallpapi.taste.shape import Shape
 from wallpapi.taste.verdict_grid import (
     VERDICT_GRID_V0,
     VERDICT_GRID_V1,
@@ -653,3 +655,67 @@ def test_migration_18_indexes_a_populated_log_so_both_ordered_reads_walk_it_with
             plan = [str(row[3]) for row in connection.execute(f"EXPLAIN QUERY PLAN {read}")]
             assert any("judgements_by_recorded_at" in step for step in plan), (read, plan)
             assert not any("TEMP B-TREE" in step for step in plan), (read, plan)
+
+
+_OLD_FILTER_KEYS = ("min_width", "min_height", "allowed_ratios")
+"""The `settings` keys the **Filters** were stored under before **Shapes**."""
+
+
+@pytest.mark.parametrize(
+    ("stored", "shape"),
+    [
+        pytest.param(
+            {"min_width": "1920", "min_height": "1080", "allowed_ratios": "21x9,32x9"},
+            Shape(ratios=("21x9", "32x9"), min_width=1920, min_height=1080),
+            id="every part chosen",
+        ),
+        pytest.param(
+            {"min_width": "2560", "min_height": "1440", "allowed_ratios": "16x9,16x10,21x9"},
+            DEFAULT_SHAPES[0],
+            id="the old defaults",
+        ),
+        # `get` read a refused row as its default, so the Shape a user was filtering by had that part.
+        pytest.param(
+            {"min_width": "lots", "min_height": "0", "allowed_ratios": "16:9"},
+            Shape(ratios=DEFAULT_SHAPES[0].ratios, min_width=DEFAULT_SHAPES[0].min_width, min_height=0),
+            id="refused parts take their defaults",
+        ),
+        pytest.param(
+            {"allowed_ratios": "9x16"},
+            Shape(
+                ratios=("9x16",),
+                min_width=DEFAULT_SHAPES[0].min_width,
+                min_height=DEFAULT_SHAPES[0].min_height,
+            ),
+            id="missing parts take their defaults",
+        ),
+    ],
+)
+def test_migration_19_turns_the_filters_rows_into_one_shape_and_deletes_them(
+    db_path: Path, stored: dict[str, str], shape: Shape
+) -> None:
+    """The minimum resolution and the ratios a database filtered by become its first **Shape**, in place of
+    the default the earlier steps seeded, and the three rows go, so nothing reads them again."""
+    with raw_connection(db_path) as connection:
+        storage.migrate(connection, to=18)
+        connection.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", list(stored.items()))
+
+        storage.migrate(connection)
+
+        assert settings.get(connection).shapes == (shape,)
+        left = connection.execute(
+            "SELECT key FROM settings WHERE key IN (?, ?, ?)", _OLD_FILTER_KEYS
+        ).fetchall()
+        assert left == []
+
+
+def test_a_fresh_database_has_the_one_default_shape_and_no_filters_rows(db_path: Path) -> None:
+    """Landscape at 1440p, the old **Filters**' defaults, so a fresh install admits what it always did."""
+    assert (
+        _migrated(db_path).shapes
+        == DEFAULT_SHAPES
+        == (Shape(ratios=("16x9", "16x10", "21x9"), min_width=2560, min_height=1440),)
+    )
+    with raw_connection(db_path) as connection:
+        keys = {str(row[0]) for row in connection.execute("SELECT key FROM settings")}
+    assert keys.isdisjoint(_OLD_FILTER_KEYS)

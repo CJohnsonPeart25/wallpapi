@@ -32,8 +32,12 @@ from wallpapi.settings import (
     Settings,
     SettingsRefused,
 )
+from wallpapi.taste.shape import Shape
 
 Reason = SettingsRefused.Reason
+
+LANDSCAPE = Shape(ratios=("16x9", "21x9"), min_width=2560, min_height=1440)
+PORTRAIT = Shape(ratios=("9x16", "10x16"), min_width=1440, min_height=2560)
 
 
 def update(connection: sqlite3.Connection, **fields: object) -> Settings | SettingsRefused:
@@ -58,26 +62,15 @@ REFUSALS = [
     # Above Wallhaven's own 45 is no budget at all; none a minute is a Refill that never runs.
     *[("api_calls_per_minute", bad, Reason.OUT_OF_RANGE) for bad in ("0", "46")],
     *[("api_calls_per_minute", bad, Reason.NOT_A_NUMBER) for bad in ("1.5", "")],
-    # Zero is "no minimum"; a negative or more than any display is a typo that empties the Pool.
+    # The Shapes are one row of JSON; a bad Shape inside it is dropped, so a list of nothing but bad ones is
+    # as empty as `[]`, and no Shapes at all is a Pool nothing can enter.
+    *[("shapes", bad, Reason.SHAPES_INVALID) for bad in ("", "16x9", '{"ratios": ["16x9"]}', "[")],
     *[
-        (axis, bad, Reason.OUT_OF_RANGE)
-        for axis in ("min_width", "min_height")
-        for bad in ("-1", MAX_FILTER_PIXELS + 1)
-    ],
-    *[
-        (axis, bad, Reason.NOT_A_NUMBER)
-        for axis in ("min_width", "min_height")
-        for bad in ("wide", "2560.5", "")
+        ("shapes", bad, Reason.EMPTY)
+        for bad in ("[]", (), '[{"ratios": ["16:9"], "min_width": 0, "min_height": 0}]')
     ],
     *[("min_favourites", "-1", Reason.OUT_OF_RANGE)],
     *[("min_favourites", bad, Reason.NOT_A_NUMBER) for bad in ("lots", "1e3")],
-    # Wallhaven does not report an unknown `ratios=`, it quietly searches for something else; and a blank
-    # field reads as a mistake, so "every ratio" is written as the full list.
-    *[("allowed_ratios", bad, Reason.EMPTY) for bad in ("", "   ", ",")],
-    *[
-        ("allowed_ratios", bad, Reason.NOT_A_WALLHAVEN_RATIO)
-        for bad in ("16:9", "16x9,widescreen", "4000x3000")
-    ],
     *[("similarity_radius", bad, Reason.OUT_OF_RANGE) for bad in ("-0.1", "1.5")],
     # `float()` accepts nan and inf, and a NaN radius would turn the whole Pool Unknown, looking like a
     # broken Similarity provider rather than a bad setting.
@@ -122,18 +115,24 @@ def test_an_invalid_value_is_refused_with_a_reason_and_words_and_changes_nothing
         pytest.param({"api_calls_per_minute": "45"}, {"api_calls_per_minute": 45}, id="the largest budget"),
         # Turning a Filter off is setting it to nothing, not a second "enabled" setting.
         pytest.param(
-            {"min_width": 0, "min_height": 0, "min_favourites": 0},
-            {"min_width": 0, "min_height": 0, "min_favourites": 0},
+            {"shapes": (Shape(ratios=("16x9",), min_width=0, min_height=0),), "min_favourites": 0},
+            {"shapes": (Shape(ratios=("16x9",), min_width=0, min_height=0),), "min_favourites": 0},
             id="zero minimums",
         ),
+        pytest.param({"shapes": (LANDSCAPE, PORTRAIT)}, {"shapes": (LANDSCAPE, PORTRAIT)}, id="two shapes"),
         pytest.param(
-            {"allowed_ratios": " 16x9 , 16x10 ,16x9 "},
-            {"allowed_ratios": ("16x9", "16x10")},
-            id="ratios tidied",
+            {
+                "shapes": '[{"ratios": [" 9x16 ", "10x16", "9x16"], "min_width": 1440, "min_height": 2560},'
+                ' {"ratios": ["16:9"], "min_width": 0, "min_height": 0},'
+                ' {"ratios": ["9x16", "10x16"], "min_width": 1440, "min_height": 2560},'
+                ' {"ratios": ["16x9"], "min_width": true, "min_height": 0}]'
+            },
+            {"shapes": (PORTRAIT,)},
+            id="shapes tidied, a bad one and a repeat dropped",
         ),
         pytest.param(
-            {"allowed_ratios": ",".join(sorted(WALLHAVEN_RATIOS))},
-            {"allowed_ratios": tuple(sorted(WALLHAVEN_RATIOS))},
+            {"shapes": (Shape(ratios=tuple(sorted(WALLHAVEN_RATIOS)), min_width=0, min_height=0),)},
+            {"shapes": (Shape(ratios=tuple(sorted(WALLHAVEN_RATIOS)), min_width=0, min_height=0),)},
             id="every ratio Wallhaven documents",
         ),
         pytest.param(
@@ -209,13 +208,13 @@ def test_the_library_path_is_saved_without_creating_the_folder(
 def test_updating_one_setting_leaves_the_others_alone(memory: sqlite3.Connection, tmp_path: Path) -> None:
     """`None` means "leave this one alone" (ADR 0004), so a form that omits a field does not reset it."""
     chosen = tmp_path / "Wallpapers"
-    update(memory, library_path=chosen, min_width=1920, min_favourites=99)
+    update(memory, library_path=chosen, shapes=(PORTRAIT,), min_favourites=99)
 
-    update(memory, batch_size=4, min_height=None)
+    update(memory, batch_size=4, shapes=None)
 
     current = settings.get(memory)
     assert (current.batch_size, current.library_path) == (4, chosen)
-    assert (current.min_width, current.min_height, current.min_favourites) == (1920, 1440, 99)
+    assert (current.shapes, current.min_favourites) == ((PORTRAIT,), 99)
 
 
 def test_a_refused_update_writes_nothing_at_all(memory: sqlite3.Connection, tmp_path: Path) -> None:
@@ -224,7 +223,7 @@ def test_a_refused_update_writes_nothing_at_all(memory: sqlite3.Connection, tmp_
     update(memory, batch_size=4, library_path=tmp_path / "Wallpapers")
     before = settings.get(memory)
 
-    refused = update(memory, batch_size=2, library_path="Wallpapers", min_width=1920)
+    refused = update(memory, batch_size=2, library_path="Wallpapers", shapes=(PORTRAIT,))
 
     assert isinstance(refused, SettingsRefused)
     assert settings.get(memory) == before
@@ -240,9 +239,7 @@ def test_settings_survive_a_restart(db_path: Path, tmp_path: Path) -> None:
             first,
             batch_size=3,
             library_path=chosen,
-            min_width=1920,
-            min_height=1080,
-            allowed_ratios="21x9,32x9",
+            shapes=(LANDSCAPE, PORTRAIT),
             min_favourites=250,
         )
 
@@ -251,15 +248,15 @@ def test_settings_survive_a_restart(db_path: Path, tmp_path: Path) -> None:
         current = settings.get(second)
 
     assert (current.batch_size, current.library_path) == (3, chosen)
-    assert (current.min_width, current.min_height, current.min_favourites) == (1920, 1080, 250)
-    assert current.allowed_ratios == ("21x9", "32x9")
+    assert (current.shapes, current.min_favourites) == ((LANDSCAPE, PORTRAIT), 250)
 
 
 def test_a_hand_edited_bad_row_reads_as_its_default(memory: sqlite3.Connection) -> None:
     """`get` never refuses, so the settings page still opens to fix the row."""
     seeded = settings.get(memory)
     memory.execute("UPDATE settings SET value = 'lots' WHERE key = 'batch_size'")
-    memory.execute("DELETE FROM settings WHERE key = 'min_width'")
+    memory.execute("UPDATE settings SET value = '[]' WHERE key = 'shapes'")
+    memory.execute("DELETE FROM settings WHERE key = 'min_favourites'")
 
     assert settings.get(memory) == seeded
 
@@ -281,7 +278,7 @@ def test_the_form_is_the_table_grouped_by_section_in_declaration_order() -> None
 
     assert [(section.heading, [field.key for field in fields]) for section, fields in sections] == [
         (None, ["batch_size", "lineup_size", "library_path"]),
-        ("Filters", ["min_width", "min_height", "allowed_ratios", "min_favourites"]),
+        ("Filters", ["min_favourites"]),
         ("Pool", ["pool_target_size", "api_calls_per_minute"]),
         ("Scoring", ["similarity_radius", "similarity_decay"]),
         ("Thumbnails", ["thumbnail_cache_max_mb"]),
@@ -290,16 +287,13 @@ def test_the_form_is_the_table_grouped_by_section_in_declaration_order() -> None
 
 
 def test_every_form_field_says_how_the_form_shows_it() -> None:
-    """A step makes a number input; the two free-text settings have none."""
+    """A step makes a number input; the one free-text setting has none."""
     steps = {field.key: field.step for field in settings.FORM_FIELDS}
 
     assert steps == {
         "batch_size": "1",
         "lineup_size": "1",
         "library_path": None,
-        "min_width": "1",
-        "min_height": "1",
-        "allowed_ratios": None,
         "min_favourites": "1",
         "pool_target_size": "1",
         "api_calls_per_minute": "1",
@@ -310,11 +304,50 @@ def test_every_form_field_says_how_the_form_shows_it() -> None:
     assert all(field.label and field.help for field in settings.FORM_FIELDS)
 
 
-def test_the_help_fills_in_the_fields_own_bounds_and_choices() -> None:
+def test_the_help_fills_in_the_fields_own_bounds() -> None:
     """Formatted like the refusal, so the hint and the rule cannot disagree."""
     assert Settings.batch_size.hint.startswith(f"Wallpapers per batch, {MIN_BATCH_SIZE} to {MAX_BATCH_SIZE}.")
     assert Settings.similarity_decay.hint.startswith(f"From 0 to {MAX_SIMILARITY_DECAY}.")
-    assert Settings.allowed_ratios.hint == f"Comma-separated, from {', '.join(sorted(WALLHAVEN_RATIOS))}."
+
+
+@pytest.mark.parametrize(
+    ("ratios", "min_width", "min_height", "expected"),
+    [
+        pytest.param(" 9x16 , 10x16 ,9x16 ", "1440", "2560", PORTRAIT, id="ratios tidied, numbers as text"),
+        pytest.param(["16x9", "21x9"], 2560, 1440, LANDSCAPE, id="ratios listed, numbers typed"),
+        # Zero is "no minimum" on that axis.
+        pytest.param("1x1", 0, 0, Shape(ratios=("1x1",), min_width=0, min_height=0), id="no minimum"),
+        pytest.param(
+            "16x9",
+            MAX_FILTER_PIXELS,
+            MAX_FILTER_PIXELS,
+            Shape(("16x9",), MAX_FILTER_PIXELS, MAX_FILTER_PIXELS),
+            id="the largest minimum",
+        ),
+        # Wallhaven does not report an unknown `ratios=`, it quietly searches for something else; and a blank
+        # field reads as a mistake, so "every ratio" is written as the full list.
+        *[
+            pytest.param(bad, 0, 0, Reason.SHAPE_RATIOS_INVALID, id=f"ratios {bad!r}")
+            for bad in ("", "   ", ",", "16:9", "16x9,widescreen", "4000x3000")
+        ],
+        pytest.param([], 0, 0, Reason.SHAPE_RATIOS_INVALID, id="no ratios listed"),
+        # A negative or more than any display is a typo that empties the Pool.
+        *[
+            pytest.param("16x9", bad, 0, Reason.SHAPE_RESOLUTION_INVALID, id=f"width {bad!r}")
+            for bad in ("-1", MAX_FILTER_PIXELS + 1, "wide", "2560.5", "")
+        ],
+        *[
+            pytest.param("16x9", 0, bad, Reason.SHAPE_RESOLUTION_INVALID, id=f"height {bad!r}")
+            for bad in (-1, str(MAX_FILTER_PIXELS + 1), "tall")
+        ],
+    ],
+)
+def test_a_shape_is_validated_in_one_place(
+    ratios: str | list[str], min_width: int | str, min_height: int | str, expected: Shape | Reason
+) -> None:
+    """The page's add and edit and the stored list all go through `validated_shape`, so one table holds what
+    a **Shape** may be, and its refusal says which of the two inputs is wrong."""
+    assert settings.validated_shape(ratios, min_width=min_width, min_height=min_height) == expected
 
 
 def test_every_mix_says_whether_it_can_be_deleted(memory: sqlite3.Connection) -> None:

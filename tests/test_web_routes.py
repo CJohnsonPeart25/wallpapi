@@ -1303,9 +1303,7 @@ def test_saving_settings_redirects_and_a_partial_post_leaves_the_rest(web: Web, 
         data={
             "batch_size": "2",
             "library_path": str(chosen),
-            "min_width": "1920",
-            "min_height": "1080",
-            "allowed_ratios": "21x9, 32x9",
+            "lineup_size": "6",
             "min_favourites": "40",
             "pool_target_size": "150",
             "api_calls_per_minute": "20",
@@ -1319,9 +1317,7 @@ def test_saving_settings_redirects_and_a_partial_post_leaves_the_rest(web: Web, 
     assert "Settings saved." in client.get(saved.headers["location"]).text
     stored = settings.get(harness.connect())
     assert (stored.batch_size, stored.library_path, stored.pool_target_size) == (4, chosen, 150)
-    assert (stored.min_width, stored.min_height, stored.min_favourites) == (1920, 1080, 40)
-    assert stored.allowed_ratios == ("21x9", "32x9")
-    assert stored.api_calls_per_minute == 20
+    assert (stored.lineup_size, stored.min_favourites, stored.api_calls_per_minute) == (6, 40, 20)
 
 
 def test_a_field_cleared_and_saved_keeps_its_stored_value(web: Web, tmp_path: Path) -> None:
@@ -1332,12 +1328,14 @@ def test_a_field_cleared_and_saved_keeps_its_stored_value(web: Web, tmp_path: Pa
     workflows.save_settings(harness.modules, batch_size=5, library_path=chosen)
 
     saved = client.post(
-        "/settings", data={"batch_size": "", "library_path": "", "min_width": "1920"}, follow_redirects=False
+        "/settings",
+        data={"batch_size": "", "library_path": "", "min_favourites": "40"},
+        follow_redirects=False,
     )
 
     assert saved.status_code == HTTPStatus.SEE_OTHER
     stored = settings.get(harness.connect())
-    assert (stored.batch_size, stored.library_path, stored.min_width) == (5, chosen, 1920)
+    assert (stored.batch_size, stored.library_path, stored.min_favourites) == (5, chosen, 40)
 
 
 @pytest.mark.parametrize(
@@ -1349,9 +1347,9 @@ def test_a_field_cleared_and_saved_keeps_its_stored_value(web: Web, tmp_path: Pa
         # "eight" must come back as the page, not FastAPI's JSON 422: why the fields arrive as strings.
         pytest.param({"batch_size": "eight"}, [], id="not a number"),
         pytest.param({"library_path": "Wallpapers"}, ["absolute"], id="a relative library path"),
-        pytest.param({"allowed_ratios": "16:9"}, ["16x9"], id="an unknown ratio names the ones that work"),
+        pytest.param({"min_favourites": "-1"}, ["0 or more"], id="a bound names itself"),
         pytest.param(
-            {"min_width": "9999", "allowed_ratios": "nope"}, ['value="1440"'], id="untouched fields shown"
+            {"lineup_size": "4", "pool_target_size": "nope"}, ['value="35"'], id="untouched fields shown"
         ),
     ],
 )

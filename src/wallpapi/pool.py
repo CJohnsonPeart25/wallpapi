@@ -28,7 +28,7 @@ from wallpapi.settings import Settings
 from wallpapi.similarity import Similarity
 from wallpapi.taste.clock import Clock, iso_utc
 from wallpapi.taste.rng import SeededRandom
-from wallpapi.taste.shape import Shape, satisfies
+from wallpapi.taste.shape import Shape, shape_of
 from wallpapi.wallhaven import REQUEST_TIMEOUT, RateLimited, SearchPage, Wallhaven
 
 SFW_PURITY = "100"
@@ -262,8 +262,8 @@ class Refill:
                 categories=ALL_CATEGORIES,
                 page=walk.page,
                 seed=walk.seed,
-                atleast=current.atleast,
-                ratios=current.ratios,
+                atleast=_atleast(current.shapes),
+                ratios=_ratios(current.shapes),
             )
         except RateLimited as limited:
             # Wallhaven's own answer beats the default: it knows when it will start answering again.
@@ -526,12 +526,22 @@ def _passes_filters(wallpaper: Wallpaper, current: Settings) -> bool:
 
     Purity, `atleast` and `ratios` are checked here as well as sent: the API is trusted but not relied upon.
     """
-    shape = Shape(ratios=current.allowed_ratios, min_width=current.min_width, min_height=current.min_height)
     return (
         wallpaper.purity.strip().lower() == SFW_PURITY_NAME
         and wallpaper.favourites >= current.min_favourites
-        and satisfies(wallpaper.width, wallpaper.height, shape)
+        and shape_of(wallpaper.width, wallpaper.height, current.shapes) is not None
     )
+
+
+def _atleast(shapes: Sequence[Shape]) -> str:
+    """Wallhaven's `atleast` for a search across the **Shapes**: the smallest minimum on each axis, so no
+    **Shape** loses a wallpaper to the search. The local check splits what comes back."""
+    return f"{min(shape.min_width for shape in shapes)}x{min(shape.min_height for shape in shapes)}"
+
+
+def _ratios(shapes: Sequence[Shape]) -> str:
+    """Wallhaven's `ratios` for a search across the **Shapes**: every one they allow, in list order."""
+    return ",".join(dict.fromkeys(ratio for shape in shapes for ratio in shape.ratios))
 
 
 def _distinct(wallpapers: Sequence[Wallpaper]) -> list[Wallpaper]:

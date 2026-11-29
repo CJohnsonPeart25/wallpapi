@@ -42,9 +42,11 @@ from wallpapi.pool import (
     similar_groups,
     wait_needed,
 )
+from wallpapi.settings import DEFAULT_ALLOWED_RATIOS
 from wallpapi.similarity import Similarity
 from wallpapi.taste.judgement import Judgement, Shown
 from wallpapi.taste.rng import SeededRandom
+from wallpapi.taste.shape import Shape
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V1, GridResponse, TileResponse
 
 
@@ -140,7 +142,7 @@ def test_the_refill_searches_with_every_filter_and_the_fixed_masks(rig: Rig) -> 
 
 
 def test_the_search_follows_the_filters_when_they_change(rig: Rig) -> None:
-    rig.configure(min_width=1920, min_height=1080, allowed_ratios="21x9")
+    rig.configure(shapes=(Shape(ratios=("21x9",), min_width=1920, min_height=1080),))
 
     rig.step()
 
@@ -286,7 +288,7 @@ def test_changing_the_filters_prunes_the_members_that_no_longer_pass(connection:
     )
     rig.decide(Verdict.LIKE, "judged")
 
-    rig.configure(min_width=3840, min_height=2160)
+    rig.configure(shapes=(Shape(ratios=DEFAULT_ALLOWED_RATIOS, min_width=3840, min_height=2160),))
 
     assert rig.members() == ["huge"]
     assert evidence_log.resolve(connection, ["judged"])["judged"].verdict is Verdict.LIKE
@@ -787,7 +789,7 @@ def test_a_member_met_again_by_the_other_strategy_keeps_its_first_source(
 def test_a_like_search_carries_the_favourite_and_the_same_filters(connection: sqlite3.Connection) -> None:
     """Sorted by relevance: the point is the most similar first, which a random sort would throw away."""
     rig = liking(connection, {"wp0000": catalogue_of(8, prefix="lk")})
-    rig.configure(min_width=1920, min_height=1080)
+    rig.configure(shapes=(Shape(ratios=DEFAULT_ALLOWED_RATIOS, min_width=1920, min_height=1080),))
     rig.favourite("wp0000")
 
     rig.step()
@@ -1150,7 +1152,9 @@ def test_changing_the_filters_prunes_the_pool_in_the_same_save(db_path: Path) ->
         catalogue=(wallpaper("modest", width=2560, height=1440), wallpaper("huge", width=3840, height=2160)),
     )
 
-    workflows.save_settings(harness.modules, min_width=3840, min_height=2160)
+    workflows.save_settings(
+        harness.modules, shapes=(Shape(ratios=DEFAULT_ALLOWED_RATIOS, min_width=3840, min_height=2160),)
+    )
 
     assert [w.id for w in pool.members(harness.connect())] == ["huge"]
 
