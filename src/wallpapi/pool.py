@@ -28,6 +28,7 @@ from wallpapi.settings import Settings
 from wallpapi.similarity import Similarity
 from wallpapi.taste.clock import Clock, iso_utc
 from wallpapi.taste.rng import SeededRandom
+from wallpapi.taste.shape import Shape, satisfies
 from wallpapi.wallhaven import REQUEST_TIMEOUT, RateLimited, SearchPage, Wallhaven
 
 SFW_PURITY = "100"
@@ -65,13 +66,6 @@ LIKE_SORTING = "relevance"
 
 LIKE_PAGES_PER_SUBJECT = 3
 """How far a like: walk goes before the next subject's turn: 72 **Wallpapers**, and the tail is weak."""
-
-RATIO_TOLERANCE = 0.08
-"""How far a **Wallpaper**'s own width/height may sit from a named ratio and still count as it.
-
-Wallhaven buckets: a 3440x1440 is 2.39 and served under `21x9`, which is 2.33. Generous on purpose, and still
-under half the gap between `16x9` (1.78) and `16x10` (1.60).
-"""
 
 
 class RefillStrategy(StrEnum):
@@ -532,38 +526,12 @@ def _passes_filters(wallpaper: Wallpaper, current: Settings) -> bool:
 
     Purity, `atleast` and `ratios` are checked here as well as sent: the API is trusted but not relied upon.
     """
+    shape = Shape(ratios=current.allowed_ratios, min_width=current.min_width, min_height=current.min_height)
     return (
         wallpaper.purity.strip().lower() == SFW_PURITY_NAME
-        and wallpaper.width >= current.min_width
-        and wallpaper.height >= current.min_height
         and wallpaper.favourites >= current.min_favourites
-        and _matches_an_allowed_ratio(wallpaper, current.allowed_ratios)
+        and satisfies(wallpaper.width, wallpaper.height, shape)
     )
-
-
-def _matches_an_allowed_ratio(wallpaper: Wallpaper, allowed: Sequence[str]) -> bool:
-    """Whether the **Wallpaper**'s own shape is within `RATIO_TOLERANCE` of an allowed ratio.
-
-    Computed from width and height, not Wallhaven's `ratio`, which is rounded; a band because Wallhaven's
-    `ratios=` buckets: a 3440x1440 is 2.39 and served under `21x9`.
-    """
-    if wallpaper.height <= 0:
-        return False
-    shape = wallpaper.width / wallpaper.height
-    return any(
-        abs(shape - named) <= RATIO_TOLERANCE
-        for named in (_ratio_value(ratio) for ratio in allowed)
-        if named is not None
-    )
-
-
-def _ratio_value(named: str) -> float | None:
-    """`"16x9"` as 1.777…, or `None`; it is also reached with whatever a hand-edited row holds."""
-    width, _, height = named.partition("x")
-    try:
-        return int(width) / int(height)
-    except ValueError, ZeroDivisionError:
-        return None
 
 
 def _distinct(wallpapers: Sequence[Wallpaper]) -> list[Wallpaper]:
