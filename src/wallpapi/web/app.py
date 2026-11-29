@@ -33,13 +33,16 @@ from wallpapi.lineup import Gauntleted, Lineup, LineupRefused, LineupUnavailable
 from wallpapi.model import Verdict, Wallpaper
 from wallpapi.settings import (
     FORM_FIELDS,
+    MAX_FILTER_PIXELS,
     MAX_MIX_NAME_LENGTH,
     MIX_FORM_FIELDS,
     MIX_TOTAL,
+    SHAPE_FORM_FIELDS,
     Settings,
     SettingsRefused,
     form_values,
     mix_form,
+    shape_form,
 )
 from wallpapi.taste.gauntlet import GAUNTLET_V1
 from wallpapi.taste.order import ORDER_V1
@@ -269,6 +272,7 @@ def _settings_page(
     *,
     posted: Mapping[str, str] | None = None,
     posted_mix: Mapping[str, str] | None = None,
+    posted_shape: Mapping[str, str] | None = None,
     refused: SettingsRefused | None = None,
     download: _DownloadCounts | None = None,
     saved: bool = False,
@@ -277,6 +281,7 @@ def _settings_page(
     """The settings form, filled with what was typed over what is stored, so a refused save keeps it."""
     connection = modules.connect()
     mixes = mix_form(connection, posted_mix)
+    shapes = shape_form(connection, posted_shape)
     return templates.TemplateResponse(
         request,
         "settings.html",
@@ -288,6 +293,10 @@ def _settings_page(
             "new_mix": mixes.add,
             "mix_total": MIX_TOTAL,
             "max_mix_name_length": MAX_MIX_NAME_LENGTH,
+            "shape_fields": SHAPE_FORM_FIELDS,
+            "shape_rows": shapes.rows,
+            "new_shape": shapes.add,
+            "max_shape_pixels": MAX_FILTER_PIXELS,
             "refused": refused,
             "saved": saved,
             "deleted": deleted,
@@ -320,6 +329,12 @@ async def _posted_mix(request: Request) -> dict[str, str]:
     """
     form = await request.form()
     return {key: value if isinstance(value := form.get(key), str) else "" for key in MIX_FORM_FIELDS}
+
+
+async def _posted_shape(request: Request) -> dict[str, str]:
+    """A **Shape** form as posted, by key, a field not posted as empty, as `_posted_mix` reads a **Mix**."""
+    form = await request.form()
+    return {key: value if isinstance(value := form.get(key), str) else "" for key in SHAPE_FORM_FIELDS}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -645,6 +660,26 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "pool_reset.html", {"reset": reset, **_pool_reset_context(modules.connect())}
     )
+
+
+@router.post("/settings/shapes")
+def save_shape(
+    request: Request, modules: Wired, posted: Annotated[dict[str, str], Depends(_posted_shape)]
+) -> Response:
+    """Add a **Shape**, or edit the one the row's `original` names: one route, as for **Mixes**."""
+    result = workflows.save_shape(modules, **posted)
+    if isinstance(result, SettingsRefused):
+        return _settings_page(request, modules, posted_shape=posted, refused=result)
+    return RedirectResponse("/settings?saved=1", status_code=HTTPStatus.SEE_OTHER)
+
+
+@router.post("/settings/shapes/delete")
+def remove_shape(request: Request, modules: Wired, original: Annotated[str, Form()] = "") -> Response:
+    """Remove a **Shape**, or re-render with the reason it stays."""
+    result = workflows.remove_shape(modules, original)
+    if isinstance(result, SettingsRefused):
+        return _settings_page(request, modules, refused=result)
+    return RedirectResponse("/settings?saved=1", status_code=HTTPStatus.SEE_OTHER)
 
 
 @router.post("/settings/mixes")

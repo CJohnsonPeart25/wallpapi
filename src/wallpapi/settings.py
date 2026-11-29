@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Self, cast, overload
 
 from wallpapi.model import Mix
-from wallpapi.taste.shape import Shape
+from wallpapi.taste.shape import Shape, ratio_value
 
 MIN_BATCH_SIZE = 1
 MAX_BATCH_SIZE = 64
@@ -87,6 +87,9 @@ WALLHAVEN_RATIOS = frozenset(
 """The `ratios=` values Wallhaven accepts. An unrecognised one is not an error there, just a different
 search.
 """
+
+_RATIOS_TALL_TO_WIDE = ", ".join(sorted(WALLHAVEN_RATIOS, key=lambda named: ratio_value(named) or 0.0))
+"""`WALLHAVEN_RATIOS` as a refusal lists them: from the tallest to the widest."""
 
 DEFAULT_MIN_FAVOURITES = 10
 """Skips the long tail nobody has looked at. Applied locally: Wallhaven's search has no parameter for it."""
@@ -160,6 +163,15 @@ class SettingsRefused:
         SHAPE_RATIOS_INVALID = "shape_ratios_invalid"
         SHAPE_RESOLUTION_INVALID = "shape_resolution_invalid"
         """The two ways `validated_shape` refuses, so the form can say which field is wrong."""
+
+        SHAPE_UNKNOWN = "shape_unknown"
+        """The **Shape** an edit or a removal names is not listed: changed in another tab, or never was."""
+
+        SHAPE_DUPLICATE = "shape_duplicate"
+        """That **Shape** is listed already."""
+
+        SHAPE_LAST = "shape_last"
+        """Removing it would leave no **Shape**, and so nothing the **Pool** could admit."""
 
         ACTIVE_MIX_UNKNOWN = "active_mix_unknown"
         """No stored **Mix** goes by that name."""
@@ -457,13 +469,12 @@ def _listed_shape(item: object) -> Shape | None:
 
 def _shapes_text(shapes: Sequence[Shape]) -> str:
     """The **Shapes** as stored: compact JSON, one object a **Shape**, in list order."""
-    return json.dumps(
-        [
-            {"ratios": list(shape.ratios), "min_width": shape.min_width, "min_height": shape.min_height}
-            for shape in shapes
-        ],
-        separators=(",", ":"),
-    )
+    return json.dumps([_shape_item(shape) for shape in shapes], separators=(",", ":"))
+
+
+def _shape_item(shape: Shape) -> dict[str, object]:
+    """One **Shape** as one item of the stored list."""
+    return {"ratios": list(shape.ratios), "min_width": shape.min_width, "min_height": shape.min_height}
 
 
 def shape_from_filters(min_width: str | None, min_height: str | None, allowed_ratios: str | None) -> Shape:
@@ -558,6 +569,15 @@ class Settings:
             SettingsRefused.Reason.EMPTY: "There must be at least one shape.",
             SettingsRefused.Reason.SHAPES_INVALID: "Shapes must be a list of ratios, each with a minimum "
             "width and height.",
+            SettingsRefused.Reason.SHAPE_RATIOS_INVALID: "A shape's ratios must be ones Wallhaven knows, "
+            f"separated by commas: {_RATIOS_TALL_TO_WIDE}.",
+            SettingsRefused.Reason.SHAPE_RESOLUTION_INVALID: "A shape's minimum width and height must each "
+            f"be a whole number of pixels from 0 to {MAX_FILTER_PIXELS}.",
+            SettingsRefused.Reason.SHAPE_UNKNOWN: "That shape is no longer listed — it may have been changed "
+            "in another tab.",
+            SettingsRefused.Reason.SHAPE_DUPLICATE: "That shape is listed already.",
+            SettingsRefused.Reason.SHAPE_LAST: "There must be at least one shape: add another before "
+            "removing this one.",
         },
     )
     """The **Shapes** a wallpaper may fit, in list order, each with its ratios and minimum resolution: the
@@ -732,6 +752,128 @@ def update(write: sqlite3.Connection, **fields: object) -> Settings | SettingsRe
 def form_values(current: Settings) -> dict[str, str]:
     """Every settings form field as the text the form shows, by key."""
     return {field.key: field.text(getattr(current, field.key)) for field in FORM_FIELDS}
+
+
+# -- Shapes --------------------------------------------------------------------------------------------
+
+
+def shape_key(shape: Shape) -> str:
+    """The **Shape** as a form row posts it back, so an edit or a removal names the one it means: its item
+    of the stored list. A value, so a **Shape** changed in another tab no longer matches."""
+    return json.dumps(_shape_item(shape), separators=(",", ":"))
+
+
+def save_shape(
+    write: sqlite3.Connection, original: str, *, ratios: str, min_width: int | str, min_height: int | str
+) -> Settings | SettingsRefused:
+    """Add a **Shape** last, or, when `original` names a listed one, put it in that one's place; list order
+    is the order a size satisfying two counts for. The caller prunes the **Pool** to what this returns.
+
+    Refused when the values are not a **Shape**, when `original` names none listed, and when the result is
+    listed already.
+    """
+    shape = validated_shape(ratios, min_width=min_width, min_height=min_height)
+    if isinstance(shape, SettingsRefused.Reason):
+        return _shape_refused(shape)
+    listed = get(write).shapes
+    if not original.strip():
+        changed = (*listed, shape)
+    else:
+        replaced = _listed_original(original, listed)
+        if replaced is None:
+            return _shape_refused(SettingsRefused.Reason.SHAPE_UNKNOWN)
+        changed = tuple(shape if each == replaced else each for each in listed)
+    if shape in listed and changed != listed:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_DUPLICATE)
+    return update(write, shapes=changed)
+
+
+def remove_shape(write: sqlite3.Connection, original: str) -> Settings | SettingsRefused:
+    """Remove the **Shape** `original` names, or say why it stays: not listed, or the last one. The caller
+    prunes the **Pool** to what this returns."""
+    listed = get(write).shapes
+    removed = _listed_original(original, listed)
+    if removed is None:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_UNKNOWN)
+    if len(listed) == 1:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_LAST)
+    return update(write, shapes=tuple(shape for shape in listed if shape != removed))
+
+
+SHAPE_FORM_FIELDS = ("original", "ratios", "min_width", "min_height")
+"""The keys a **Shape** form posts, the add row and every edit row alike: `save_shape`'s parameters. The add
+row posts `original` empty."""
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeFormRow:
+    """One row of the **Shapes** form: the text each input shows, by `SHAPE_FORM_FIELDS` key, and whether the
+    row may be removed. The add row never may."""
+
+    original: str
+    ratios: str
+    min_width: str
+    min_height: str
+    removable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeForm:
+    """The **Shapes** section of the settings page: a row per listed **Shape**, then the add row."""
+
+    rows: tuple[ShapeFormRow, ...]
+    add: ShapeFormRow
+
+
+def shape_form(connection: sqlite3.Connection, posted: Mapping[str, str] | None = None) -> ShapeForm:
+    """What the **Shapes** form shows. `posted` is a refused save put back: on the row whose **Shape** its
+    `original` names, or on the add row if it names none listed."""
+    typed = {key: (posted or {}).get(key, "") for key in SHAPE_FORM_FIELDS}
+    listed = get(connection).shapes
+    removable = len(listed) > 1
+    rows: list[ShapeFormRow] = []
+    for shape in listed:
+        key = shape_key(shape)
+        shown = (
+            typed
+            if posted is not None and typed["original"] == key
+            else {
+                "original": key,
+                "ratios": ", ".join(shape.ratios),
+                "min_width": str(shape.min_width),
+                "min_height": str(shape.min_height),
+            }
+        )
+        rows.append(_shape_form_row(shown, removable=removable))
+    put_back = posted is not None and typed["original"] not in {row.original for row in rows}
+    # An edit of a **Shape** no longer listed comes back as an addition, so saving it again adds it.
+    return ShapeForm(
+        rows=tuple(rows),
+        add=_shape_form_row({**typed, "original": ""} if put_back else dict.fromkeys(typed, "")),
+    )
+
+
+def _shape_form_row(text: Mapping[str, str], *, removable: bool = False) -> ShapeFormRow:
+    return ShapeFormRow(
+        original=text["original"],
+        ratios=text["ratios"],
+        min_width=text["min_width"],
+        min_height=text["min_height"],
+        removable=removable,
+    )
+
+
+def _listed_original(original: str, listed: Sequence[Shape]) -> Shape | None:
+    """The listed **Shape** a posted `original` names, or `None`."""
+    try:
+        shape = _listed_shape(json.loads(original))
+    except ValueError:
+        return None
+    return shape if shape in listed else None
+
+
+def _shape_refused(reason: SettingsRefused.Reason) -> SettingsRefused:
+    return SettingsRefused(reason=reason, field=Settings.shapes.key)
 
 
 # -- Mixes ---------------------------------------------------------------------------------------------

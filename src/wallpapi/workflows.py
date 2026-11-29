@@ -177,6 +177,30 @@ def save_settings(modules: Modules, **fields: object) -> Settings | SettingsRefu
         return updated
 
 
+def save_shape(
+    modules: Modules, original: str, *, ratios: str, min_width: int | str, min_height: int | str
+) -> Settings | SettingsRefused:
+    """Add a **Shape**, or edit the one `original` names, then prune the **Pool** to the **Filters**, in one
+    transaction (ADR 0005)."""
+    with storage.write(modules.connect()) as write:
+        updated = settings.save_shape(
+            write, original, ratios=ratios, min_width=min_width, min_height=min_height
+        )
+        if isinstance(updated, Settings):
+            pool.prune(write, updated)
+        return updated
+
+
+def remove_shape(modules: Modules, original: str) -> Settings | SettingsRefused:
+    """Remove the **Shape** `original` names, then prune the **Pool** to the **Filters**, in one transaction:
+    what satisfied it alone leaves."""
+    with storage.write(modules.connect()) as write:
+        updated = settings.remove_shape(write, original)
+        if isinstance(updated, Settings):
+            pool.prune(write, updated)
+        return updated
+
+
 def choose_mix(modules: Modules, name: str) -> Settings | SettingsRefused:
     """Make that **Mix** the active one, or say why not. A **Mix** switch changes no **Filter**, so the
     **Pool** is left as it is; the live **Batch** keeps the **Mix** it was built with.

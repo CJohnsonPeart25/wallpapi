@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from wallpapi import pool, settings, storage
 from wallpapi.model import Mix
 from wallpapi.settings import (
     DEFAULT_API_CALLS_PER_MINUTE,
+    DEFAULT_SHAPES,
     EXPLORE_MIX,
     FIELDS,
     MAX_API_CALLS_PER_MINUTE,
@@ -31,6 +33,8 @@ from wallpapi.settings import (
     MixListing,
     Settings,
     SettingsRefused,
+    ShapeForm,
+    ShapeFormRow,
 )
 from wallpapi.taste.shape import Shape
 
@@ -350,6 +354,152 @@ def test_a_shape_is_validated_in_one_place(
     assert settings.validated_shape(ratios, min_width=min_width, min_height=min_height) == expected
 
 
+def save_shape(
+    connection: sqlite3.Connection, original: Shape | None, ratios: str, min_width: str, min_height: str
+) -> Settings | SettingsRefused:
+    """One `settings.save_shape` in its own write transaction, `original` posted as the form posts it."""
+    with storage.write(connection) as write:
+        return settings.save_shape(
+            write,
+            "" if original is None else settings.shape_key(original),
+            ratios=ratios,
+            min_width=min_width,
+            min_height=min_height,
+        )
+
+
+def remove_shape(connection: sqlite3.Connection, original: Shape) -> Settings | SettingsRefused:
+    with storage.write(connection) as write:
+        return settings.remove_shape(write, settings.shape_key(original))
+
+
+def test_a_shape_is_added_last_and_edited_in_its_place(memory: sqlite3.Connection) -> None:
+    """List order is the order a wallpaper satisfying two counts for, so an edit keeps the position."""
+    (default,) = DEFAULT_SHAPES
+    save_shape(memory, None, " 9x16 , 10x16", "1440", "2560")
+
+    edited = save_shape(memory, default, "16x9,21x9", "2560", "1440")
+
+    assert isinstance(edited, Settings)
+    assert edited.shapes == (LANDSCAPE, PORTRAIT)
+    assert settings.get(memory).shapes == (LANDSCAPE, PORTRAIT)
+
+
+def test_a_shape_is_removed_and_the_rest_keep_their_order(memory: sqlite3.Connection) -> None:
+    update(memory, shapes=(LANDSCAPE, PORTRAIT, *DEFAULT_SHAPES))
+
+    removed = remove_shape(memory, PORTRAIT)
+
+    assert isinstance(removed, Settings)
+    assert settings.get(memory).shapes == (LANDSCAPE, *DEFAULT_SHAPES)
+
+
+@pytest.mark.parametrize(
+    ("original", "posted", "reason"),
+    [
+        pytest.param(None, ("16x9, 21x9", "2560", "1440"), Reason.SHAPE_DUPLICATE, id="added twice"),
+        pytest.param(
+            PORTRAIT, ("16x9,21x9", "2560", "1440"), Reason.SHAPE_DUPLICATE, id="edited into another"
+        ),
+        pytest.param(DEFAULT_SHAPES[0], ("16x9", "2560", "1440"), Reason.SHAPE_UNKNOWN, id="edited, gone"),
+        pytest.param(
+            None, ("16:9", "2560", "1440"), Reason.SHAPE_RATIOS_INVALID, id="a ratio wallhaven lacks"
+        ),
+        pytest.param(None, ("16x9", "-1", "1440"), Reason.SHAPE_RESOLUTION_INVALID, id="out of range"),
+    ],
+)
+def test_a_refused_shape_says_why_and_changes_nothing(
+    memory: sqlite3.Connection, original: Shape | None, posted: tuple[str, str, str], reason: Reason
+) -> None:
+    update(memory, shapes=(LANDSCAPE, PORTRAIT))
+
+    refused = save_shape(memory, original, *posted)
+
+    assert refused == SettingsRefused(reason=reason, field="shapes")
+    assert settings.get(memory).shapes == (LANDSCAPE, PORTRAIT)
+
+
+@pytest.mark.parametrize(
+    ("listed", "removed", "reason"),
+    [
+        pytest.param((LANDSCAPE,), LANDSCAPE, Reason.SHAPE_LAST, id="the last"),
+        pytest.param((LANDSCAPE, PORTRAIT), DEFAULT_SHAPES[0], Reason.SHAPE_UNKNOWN, id="one not listed"),
+    ],
+)
+def test_a_refused_removal_says_why_and_changes_nothing(
+    memory: sqlite3.Connection, listed: tuple[Shape, ...], removed: Shape, reason: Reason
+) -> None:
+    update(memory, shapes=listed)
+
+    assert remove_shape(memory, removed) == SettingsRefused(reason=reason, field="shapes")
+    assert settings.get(memory).shapes == listed
+
+
+def test_an_original_that_is_not_a_shape_is_unknown(memory: sqlite3.Connection) -> None:
+    """Only a hand-made post sends one: it names no listed **Shape**, so the refusal is that."""
+    with storage.write(memory) as write:
+        refused = settings.remove_shape(write, "16x9 2560x1440")
+
+    assert refused == SettingsRefused(reason=Reason.SHAPE_UNKNOWN, field="shapes")
+
+
+def test_every_shape_refusal_is_in_words_and_the_ratio_one_names_the_ratios_that_work() -> None:
+    reasons = (
+        Reason.SHAPE_RATIOS_INVALID,
+        Reason.SHAPE_RESOLUTION_INVALID,
+        Reason.SHAPE_UNKNOWN,
+        Reason.SHAPE_DUPLICATE,
+        Reason.SHAPE_LAST,
+    )
+    said = {reason: SettingsRefused(reason=reason, field="shapes").message for reason in reasons}
+
+    assert not any("was refused" in words for words in said.values())
+    assert all(ratio in said[Reason.SHAPE_RATIOS_INVALID] for ratio in WALLHAVEN_RATIOS)
+    assert str(MAX_FILTER_PIXELS) in said[Reason.SHAPE_RESOLUTION_INVALID]
+
+
+def test_the_shape_form_shows_each_shape_as_text_and_a_blank_add_row(memory: sqlite3.Connection) -> None:
+    """A row posts its **Shape** back as `original`, so an edit names what it replaces."""
+    update(memory, shapes=(LANDSCAPE, PORTRAIT))
+
+    form = settings.shape_form(memory)
+
+    assert form == ShapeForm(
+        rows=(
+            ShapeFormRow(settings.shape_key(LANDSCAPE), "16x9, 21x9", "2560", "1440", removable=True),
+            ShapeFormRow(settings.shape_key(PORTRAIT), "9x16, 10x16", "1440", "2560", removable=True),
+        ),
+        add=BLANK_SHAPE_ROW,
+    )
+    assert settings.SHAPE_FORM_FIELDS == ("original", "ratios", "min_width", "min_height")
+
+
+def test_the_last_shape_offers_no_removal(memory: sqlite3.Connection) -> None:
+    (row,) = settings.shape_form(memory).rows
+
+    assert not row.removable
+
+
+@pytest.mark.parametrize(
+    ("original", "row"), [pytest.param(PORTRAIT, 1, id="an edit"), pytest.param(None, None, id="an addition")]
+)
+def test_a_refused_shape_comes_back_where_it_was_typed(
+    memory: sqlite3.Connection, original: Shape | None, row: int | None
+) -> None:
+    update(memory, shapes=(LANDSCAPE, PORTRAIT))
+    key = "" if original is None else settings.shape_key(original)
+    posted = {"original": key, "ratios": "9x16, tall", "min_width": "1440", "min_height": "2560"}
+
+    form = settings.shape_form(memory, posted)
+
+    typed = ShapeFormRow(key, "9x16, tall", "1440", "2560", removable=original is not None)
+    shown = settings.shape_form(memory)
+    if row is None:
+        assert form == replace(shown, add=typed)
+    else:
+        assert form == replace(shown, rows=(shown.rows[0], typed))
+
+
 def test_every_mix_says_whether_it_can_be_deleted(memory: sqlite3.Connection) -> None:
     """**Explore** and **Refine** never, the active **Mix** not while it is active, anything else yes."""
     with storage.write(memory) as write:
@@ -364,6 +514,8 @@ def test_every_mix_says_whether_it_can_be_deleted(memory: sqlite3.Connection) ->
         MixListing(REFINE_MIX, deletable=False),
     )
 
+
+BLANK_SHAPE_ROW = ShapeFormRow(original="", ratios="", min_width="", min_height="", removable=False)
 
 BLANK_ADD_ROW = MixFormRow(name="", unknown="", banger="", dud="", active=False, deletable=False)
 

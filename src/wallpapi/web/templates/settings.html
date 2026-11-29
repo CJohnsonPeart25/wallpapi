@@ -63,6 +63,8 @@
     <button type="submit">Save settings</button>
   </form>
 
+  {% include "shapes.html" %}
+
   {#
     Downloading the favourites: a form of its own, outside the settings form, because HTML does not nest
     forms. It takes no arguments, so it is safe to press twice, and one way only: nothing empties the library.

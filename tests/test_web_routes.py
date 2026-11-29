@@ -29,6 +29,7 @@ from wallpapi.settings import EXPLORE_MIX, MAX_BATCH_SIZE, REFINE_MIX, SettingsR
 from wallpapi.taste.gauntlet import GAUNTLET_V1, GauntletResponse, GauntletTile
 from wallpapi.taste.order import ORDER_V1, OrderTile
 from wallpapi.taste.pick import PICK_V1, PickResponse, PickTile
+from wallpapi.taste.shape import Shape
 from wallpapi.taste.verdict_grid import GridResponse, TileResponse
 from wallpapi.web.app import REFUSALS
 
@@ -1516,6 +1517,99 @@ def test_deleting_a_mix_redirects_or_says_why_not(
         deleted
         in {mix.name for mix in tuple(listed.mix for listed in settings.list_mixes(harness.connect()))}
     ) is (status != HTTPStatus.SEE_OTHER)
+
+
+# -- Shapes on the settings page ---------------------------------------------------------------------
+
+
+DEFAULT_SHAPE = settings.DEFAULT_SHAPES[0]
+PORTRAIT = Shape(ratios=("9x16",), min_width=1440, min_height=2560)
+PORTRAIT_POSTED = {"ratios": "9x16", "min_width": "1440", "min_height": "2560"}
+
+
+def test_a_shape_is_added_edited_and_removed_each_by_a_post_that_redirects(web: Web) -> None:
+    harness, client = web
+
+    added = client.post("/settings/shapes", data={"original": "", **PORTRAIT_POSTED}, follow_redirects=False)
+    edited = client.post(
+        "/settings/shapes",
+        data={
+            "original": settings.shape_key(DEFAULT_SHAPE),
+            "ratios": "21x9",
+            "min_width": "3440",
+            "min_height": "1440",
+        },
+        follow_redirects=False,
+    )
+    removed = client.post(
+        "/settings/shapes/delete", data={"original": settings.shape_key(PORTRAIT)}, follow_redirects=False
+    )
+
+    assert [r.status_code for r in (added, edited, removed)] == [HTTPStatus.SEE_OTHER] * 3
+    assert all(r.headers["location"].startswith("/settings?") for r in (added, edited, removed))
+    assert settings.get(harness.connect()).shapes == (
+        Shape(ratios=("21x9",), min_width=3440, min_height=1440),
+    )
+
+
+@pytest.mark.parametrize(
+    ("route", "posted", "words", "typed"),
+    [
+        pytest.param(
+            "/settings/shapes",
+            {"original": "", "ratios": "16:9", "min_width": "2560", "min_height": "1440"},
+            "9x18, 9x16, 10x16, 1x1, 5x4, 4x3, 3x2, 16x10, 16x9, 21x9, 32x9, 48x9",
+            'value="16:9"',
+            id="an unknown ratio names the ones that work",
+        ),
+        pytest.param(
+            "/settings/shapes",
+            {"original": "", "ratios": "9x16", "min_width": "1440", "min_height": "99999"},
+            "from 0 to 30000",
+            'value="99999"',
+            id="out of range",
+        ),
+        pytest.param(
+            "/settings/shapes",
+            {"original": "", "ratios": "16x9, 16x10, 21x9", "min_width": "2560", "min_height": "1440"},
+            "listed already",
+            'value="16x9, 16x10, 21x9"',
+            id="a duplicate",
+        ),
+        pytest.param(
+            "/settings/shapes",
+            {"original": settings.shape_key(PORTRAIT), **PORTRAIT_POSTED, "min_width": "1080"},
+            "no longer listed",
+            'value="1080"',
+            id="an edit of a shape changed in another tab",
+        ),
+        pytest.param(
+            "/settings/shapes",
+            {"original": ""},
+            "ratios must be ones Wallhaven knows",
+            "",
+            id="a field left out",
+        ),
+        pytest.param(
+            "/settings/shapes/delete",
+            {"original": settings.shape_key(DEFAULT_SHAPE)},
+            "at least one shape",
+            "",
+            id="the last",
+        ),
+    ],
+)
+def test_a_refused_shape_shows_the_reason_and_what_was_typed(
+    web: Web, route: str, posted: dict[str, str], words: str, typed: str
+) -> None:
+    harness, client = web
+
+    refused = client.post(route, data=posted)
+
+    assert refused.status_code == HTTPStatus.BAD_REQUEST
+    assert words in html.unescape(refused.text)
+    assert typed in refused.text
+    assert settings.get(harness.connect()).shapes == settings.DEFAULT_SHAPES
 
 
 def test_every_refusal_reason_has_its_own_entry() -> None:
