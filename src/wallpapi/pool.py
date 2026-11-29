@@ -166,7 +166,9 @@ class Refill:
         belongs to one query. A **Shape** with no entry starts a fresh walk."""
         self._spent: set[Shape] = set()
         """The **Shapes** whose random walk reached an empty page below their share: Wallhaven has shown every
-        **Wallpaper** of them, so none is searched again until it is edited or the process restarts."""
+        **Wallpaper** of them, so none is searched again until it is edited, the **Pool** is reset from
+        Settings (`start_afresh`), or the process restarts. The `reset-pool` command reaches no running
+        server's refill."""
         self._last_shape: Shape | None = None
         self._afresh = False
         """Set by `start_afresh` on any thread, and consumed by the refill thread at its next look."""
@@ -263,13 +265,13 @@ class Refill:
                         groups, self._like_turns, self._like_steps, self._random
                     )
                 walk = self._like_walk
-                shape = None
+                searched = walkable
             else:
                 shape = _next_in_turn(current.shapes, walkable, self._last_shape)
                 self._last_shape = shape
                 walk = self._walks.get(shape, _FRESH)
+                searched = (shape,)
             _note_call(self._call_times, self._clock.monotonic())
-        searched = walkable if shape is None else (shape,)
         try:
             page = self._wallhaven.search(
                 sorting="random" if walk.subject is None else LIKE_SORTING,
@@ -298,14 +300,16 @@ class Refill:
             # An answer without the header clears an older count: no header is today's behaviour.
             self._remaining = page.remaining
             self._remaining_at = answered_at
-            if shape is None:
+            if strategy is RefillStrategy.LIKE:
                 self._like_walk = _advance_like_walk(self._like_walk, page)
-            elif page.wallpapers:
-                self._walks[shape] = _advance_walk(walk, page)
             else:
-                # Below its share and out of pages: what this **Shape** has is all there is.
-                self._walks.pop(shape, None)
-                self._spent.add(shape)
+                (shape,) = searched  # a random step searched its one **Shape**
+                if page.wallpapers:
+                    self._walks[shape] = _advance_walk(walk, page)
+                else:
+                    # Below its share and out of pages: what this **Shape** has is all there is.
+                    self._walks.pop(shape, None)
+                    self._spent.add(shape)
             self._retry_not_before = None
             self._last_error = None
             self._last_error_at = None

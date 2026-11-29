@@ -1,7 +1,7 @@
 """**Shapes**: the one rule for which **Shapes** a width and a height satisfy.
 
 Admitting to the **Pool**, pruning it, the **Refill**'s count per **Shape** and every later reader (a
-**Shape**'s stock, the **Library**'s **Shape** column, the **Match**) go through `satisfies` and `shape_of`,
+**Shape**'s stock, the **Library**'s **Shape** column, the Match) go through `satisfies` and `shape_of`,
 so the band is written once (ADR 0032).
 """
 

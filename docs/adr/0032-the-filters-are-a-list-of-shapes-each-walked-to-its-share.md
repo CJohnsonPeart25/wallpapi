@@ -7,9 +7,9 @@ Date: 2026-11-29
 Accepted. Amends ADR 0005: the **Filters**' one minimum resolution and one ratio list become a list of
 **Shapes**; the **Pool target size** is split across them; a random walk is per **Shape**, and an empty page
 spends the **Shape** rather than starting a fresh seed. Builds on ADR 0022: a **Lookalike search** carries
-the walkable **Shapes** together, and its turns stand as ADR 0022 has them. The share as a quota and "spent
-until a restart" are interim, both to be replaced by wallpapi-vjs.9 ("When a Shape runs dry"). Recorded on
-wallpapi-vjs.8.
+the walkable **Shapes** together, and its turns stand as ADR 0022 has them. The even share walked to and
+"spent until a restart" are interim, both to be replaced by wallpapi-vjs.9 ("When a Shape runs dry").
+Recorded on wallpapi-vjs.8.
 
 ## Context
 
@@ -39,14 +39,16 @@ like: result has no single **Shape**.
 **The Pool target size is split evenly, the remainder to the first Shapes.** A **Shape** below its share is
 walked. Admission never reads the shares: a like: result or a size satisfying two **Shapes** is admitted on
 the **Filters** alone and may take a **Shape** past its share; the target still caps the whole **Pool**.
-vjs.9 turns the share into a ceiling, a share one **Shape** cannot fill going to the others.
+vjs.9 turns the share into a ceiling: a **Shape** whose random walk has come back empty, resting until the
+next day, is the one that cannot fill its share, which goes to the others, and Settings will show each
+**Shape**'s stock and suggest a lower minimum resolution for one that has run dry (spec, 300-303).
 
 **Each Shape has its own random walk, and they take turns.** ADR 0022's strict alternation of random and
 like: steps stays the outer turn. A random step goes to the next walkable **Shape** after the last one
 walked, in list order, and searches with that **Shape**'s own `atleast` and `ratios`. Walkable is: below its
-share, and not spent; at target nothing is. Walks are keyed by the **Shape**'s value, so an edited **Shape**
-starts on a fresh seed with no signal needed; a **Shape** that reaches its share ends its walk, the per-**Shape**
-form of ADR 0005's "a walk ends when the **Pool** reaches target".
+share, and not spent; at target nothing is. Walks are keyed by the **Shape**'s value, so an edited
+**Shape** starts on a fresh seed with no signal needed; a **Shape** that reaches its share ends its walk,
+the per-**Shape** form of ADR 0005's "a walk ends when the **Pool** reaches target".
 
 **An empty page spends the Shape.** A random walk that reaches an empty page while its **Shape** is below
 share has seen everything Wallhaven has of that **Shape**, so the **Shape** is spent: not searched until the
