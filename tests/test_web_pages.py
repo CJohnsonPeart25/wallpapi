@@ -492,6 +492,23 @@ def test_a_setting_declared_in_a_new_section_shows_on_the_page_with_no_template_
     assert "<small>From 2 up.</small>" in article
 
 
+def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_path: Path) -> None:
+    """A `<select>`, so every option posts and turning a setting off is posting `off`, not leaving a box
+    unposted."""
+    harness = make_harness(db_path)
+    with harness.write() as write:
+        settings.update(write, rotation="off")
+
+    with serving(harness) as client:
+        page = client.get("/settings").text
+
+    select = page.split('<select id="rotation" name="rotation">', 1)[1].split("</select>", 1)[0]
+    assert re.findall(r'<option value="(\w+)"( selected)?>(\w+)</option>', select) == [
+        ("on", "", "On"),
+        ("off", " selected", "Off"),
+    ]
+
+
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     db_path: Path, tmp_path: Path
 ) -> None:

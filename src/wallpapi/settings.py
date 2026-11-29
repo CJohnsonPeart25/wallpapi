@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NoReturn, Self, cast, overload
+from typing import Any, Final, NoReturn, Self, cast, overload
 
 from wallpapi.model import Mix
 from wallpapi.taste.shape import Shape, ratio_value
@@ -155,6 +155,7 @@ class SettingsRefused:
         EMPTY = "empty_value"
         NOT_ABSOLUTE = "not_absolute"
         NOT_A_WALLHAVEN_RATIO = "not_a_wallhaven_ratio"
+        NOT_A_CHOICE = "not_a_choice"
         """The ways a field's text is refused, shared by every field; `SettingsRefused.field` says which."""
 
         SHAPES_INVALID = "shapes_invalid"
@@ -234,6 +235,12 @@ _SCORING = Section(
     "nothing has to be rebuilt. Both are starting points rather than tuned numbers.",
 )
 _THUMBNAILS = Section(heading="Thumbnails")
+_ROTATION = Section(
+    heading="Rotation",
+    intro="wallpapi sets each display's wallpaper from your favourites, oldest first, and leaves the desktop "
+    "alone until one of them is in the library folder. Turn it off to point Windows' own slideshow at the "
+    "library folder instead; the last wallpapers stay where they are.",
+)
 
 
 class Field[T]:
@@ -259,6 +266,7 @@ class Field[T]:
         label: str = "",
         help: str = "",
         step: str | None = None,
+        choices: Sequence[tuple[str, str]] = (),
     ) -> None:
         self.default = default
         self.parse = parse
@@ -282,7 +290,10 @@ class Field[T]:
         self.help = help
         """The hint under the input, filled in like `message`: read it as `hint`."""
         self.step = step
-        """The number input's step, as the form writes it. No step is a text input."""
+        """The number input's step, as the form writes it. No step and no choices is a text input."""
+        self.choices = tuple(choices)
+        """Each option's stored text and its label, for a field picked from a list: a `<select>`, so every
+        option posts, a boolean's off included. Exactly the texts `parse` accepts."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.key = name
@@ -310,6 +321,60 @@ class Field[T]:
 
     def _filled(self, template: str) -> str:
         return template.format(minimum=self.minimum, maximum=self.maximum)
+
+
+def _choice[T](
+    *,
+    default: T,
+    options: Sequence[tuple[T, str]],
+    text: Callable[[T], str] = str,
+    message: str,
+    section: Section,
+    label: str,
+    help: str,
+) -> Field[T]:
+    """A setting picked from a fixed list, each option a value and its label: stored as `text(value)`, and
+    anything but one of those texts refused. A boolean is a choice of two."""
+    by_text = {text(value): value for value, _ in options}
+
+    def parse(posted: str) -> T | _Reason:
+        chosen = by_text.get(posted.strip())
+        return SettingsRefused.Reason.NOT_A_CHOICE if chosen is None else chosen
+
+    return Field(
+        default=default,
+        parse=parse,
+        text=text,
+        message=message,
+        section=section,
+        label=label,
+        help=help,
+        choices=[(text(value), name) for value, name in options],
+    )
+
+
+def _on_off(value: bool) -> str:
+    return "on" if value else "off"
+
+
+ROTATION_INTERVALS: Final = (
+    (10, "10 seconds"),
+    (30, "30 seconds"),
+    (60, "1 minute"),
+    (300, "5 minutes"),
+    (900, "15 minutes"),
+    (1800, "30 minutes"),
+    (3600, "1 hour"),
+    (10800, "3 hours"),
+    (21600, "6 hours"),
+    (43200, "12 hours"),
+    (86400, "1 day"),
+)
+"""The **Display** intervals, in seconds, each dividing the next: **Displays** on any two change together
+whenever the longer one falls due, on the shared **tick**."""
+
+DEFAULT_ROTATION_INTERVAL = 1800
+"""Half an hour, as Windows' own slideshow starts."""
 
 
 def _whole(
@@ -652,6 +717,24 @@ class Settings:
         help="Megabytes. Thumbnails of wallpapers you have judged are never deleted — history needs them "
         "— so this only limits the ones still waiting in the pool. Anything deleted is fetched again the "
         "next time it is shown.",
+    )
+    rotation = _choice(
+        default=True,
+        options=((True, "On"), (False, "Off")),
+        text=_on_off,
+        message="Rotation is either on or off.",
+        section=_ROTATION,
+        label="Rotate wallpapers",
+        help="On by default. Every display steps through your favourites in the order you added them.",
+    )
+    rotation_interval = _choice(
+        default=DEFAULT_ROTATION_INTERVAL,
+        options=ROTATION_INTERVALS,
+        message="Choose one of the listed intervals.",
+        section=_ROTATION,
+        label="Change every",
+        help="Displays change together on one shared tick. A new interval applies after each display's "
+        "next change.",
     )
     active_mix = Field(
         default=DEFAULT_ACTIVE_MIX,

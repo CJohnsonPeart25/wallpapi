@@ -6,6 +6,7 @@ the fields, what is accepted, a partial update, a restart, and a refusal that wr
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -84,6 +85,10 @@ REFUSALS = [
     *[("thumbnail_cache_max_mb", "-1", Reason.OUT_OF_RANGE)],
     *[("thumbnail_cache_max_mb", bad, Reason.NOT_A_NUMBER) for bad in ("lots", "0.5", "")],
     *[("active_mix", bad, Reason.ACTIVE_MIX_UNKNOWN) for bad in ("nope", "", "  ")],
+    # A choice is one of its list and nothing else: the form only ever posts one, so anything else was typed.
+    *[("rotation", bad, Reason.NOT_A_CHOICE) for bad in ("yes", "true", "1", "")],
+    # Intervals outside the list would never meet the others on the shared tick.
+    *[("rotation_interval", bad, Reason.NOT_A_CHOICE) for bad in ("15", "1800.0", "half an hour", "")],
 ]
 
 
@@ -147,6 +152,10 @@ def test_an_invalid_value_is_refused_with_a_reason_and_words_and_changes_nothing
         # Zero is accepted: the cap never evicts an Explicit Verdict, so History still renders.
         pytest.param({"thumbnail_cache_max_mb": "0"}, {"thumbnail_cache_max_mb": 0}, id="no thumbnail cache"),
         pytest.param({"active_mix": " refine "}, {"active_mix": "refine"}, id="a stored mix, trimmed"),
+        pytest.param({"rotation": "off"}, {"rotation": False}, id="rotation off, as text"),
+        pytest.param({"rotation": True}, {"rotation": True}, id="rotation on, typed"),
+        pytest.param({"rotation_interval": "10"}, {"rotation_interval": 10}, id="the shortest interval"),
+        pytest.param({"rotation_interval": 86400}, {"rotation_interval": 86400}, id="the longest interval"),
     ],
 )
 def test_a_valid_value_is_saved_typed_and_read_back(
@@ -286,13 +295,15 @@ def test_the_form_is_the_table_grouped_by_section_in_declaration_order() -> None
         ("Pool", ["pool_target_size", "api_calls_per_minute"]),
         ("Scoring", ["similarity_radius", "similarity_decay"]),
         ("Thumbnails", ["thumbnail_cache_max_mb"]),
+        ("Rotation", ["rotation", "rotation_interval"]),
     ]
-    assert [section.intro is not None for section, _ in sections] == [False, True, False, True, False]
+    assert [section.intro is not None for section, _ in sections] == [False, True, False, True, False, True]
 
 
 def test_every_form_field_says_how_the_form_shows_it() -> None:
-    """A step makes a number input; the one free-text setting has none."""
+    """A step makes a number input, choices a list to pick from; the one free-text setting has neither."""
     steps = {field.key: field.step for field in settings.FORM_FIELDS}
+    choices = {field.key for field in settings.FORM_FIELDS if field.choices}
 
     assert steps == {
         "batch_size": "1",
@@ -304,8 +315,34 @@ def test_every_form_field_says_how_the_form_shows_it() -> None:
         "similarity_radius": "0.01",
         "similarity_decay": "0.1",
         "thumbnail_cache_max_mb": "1",
+        "rotation": None,
+        "rotation_interval": None,
     }
+    assert choices == {"rotation", "rotation_interval"}
     assert all(field.label and field.help for field in settings.FORM_FIELDS)
+
+
+def test_a_choice_offers_exactly_what_it_accepts_and_stores() -> None:
+    """Every option's text parses to a value that stores as the same text, so the list on the page and the
+    rule cannot disagree."""
+    for field in settings.FORM_FIELDS:
+        for text, label in field.choices:
+            parsed = field.parse(text)
+            assert not isinstance(parsed, SettingsRefused.Reason), f"{field.key} offers {text} and refuses it"
+            assert field.text(parsed) == text
+            assert label
+    assert [label for _, label in Settings.rotation.choices] == ["On", "Off"]
+
+
+def test_rotation_is_on_by_default_and_intervals_each_divide_the_next() -> None:
+    """On, though it touches no **Display** until a **Favourite** is available. Each interval divides the
+    next, so **Displays** on any two meet on the shared **tick**."""
+    intervals = [int(text) for text, _ in Settings.rotation_interval.choices]
+
+    assert settings.seeds()["rotation"] == "on"
+    assert intervals[0] == 10
+    assert all(later % earlier == 0 for earlier, later in itertools.pairwise(intervals))
+    assert str(Settings.rotation_interval.default) in {text for text, _ in Settings.rotation_interval.choices}
 
 
 def test_the_help_fills_in_the_fields_own_bounds() -> None:

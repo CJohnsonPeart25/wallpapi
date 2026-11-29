@@ -719,3 +719,30 @@ def test_a_fresh_database_has_the_one_default_shape_and_no_filters_rows(db_path:
     with raw_connection(db_path) as connection:
         keys = {str(row[0]) for row in connection.execute("SELECT key FROM settings")}
     assert keys.isdisjoint(_OLD_FILTER_KEYS)
+
+
+def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> None:
+    """A database from before the rotation gains an empty `displays` table, so the first **tick** finds
+    every **Display** new, and the rotation settings at their defaults."""
+    with raw_connection(db_path) as connection:
+        storage.migrate(connection, to=19)
+
+        storage.migrate(connection)
+
+        columns = [str(row["name"]) for row in connection.execute("PRAGMA table_info(displays)")]
+        assert columns == [
+            "id",
+            "x",
+            "y",
+            "width",
+            "height",
+            "last_seen_at",
+            "current_wallpaper_id",
+            "current_added_at",
+            "next_change_at",
+        ]
+        assert connection.execute("SELECT COUNT(*) FROM displays").fetchone()[0] == 0
+        stored = dict(
+            connection.execute("SELECT key, value FROM settings WHERE key LIKE 'rotation%'").fetchall()
+        )
+    assert stored == {"rotation": "on", "rotation_interval": "1800"}

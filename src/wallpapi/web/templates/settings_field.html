@@ -1,10 +1,18 @@
 {#
   One setting on the settings form, all of it from its `Field` in the settings module: the label, the input
-  and the hint under it. A field with a step is a number input with the bounds its rule holds it to, either
-  left out when the rule has none; one without is a text input. The value is whatever the form last carried.
+  and the hint under it. A field with choices is a list to pick from, the stored one chosen, so every option
+  posts, off included. A field with a step is a number input with the bounds its rule holds it to, either
+  left out when the rule has none; one with neither is a text input. The value is whatever the form last
+  carried.
 -#}
 <label for="{{ field.key }}">{{ field.label }}</label>
-{% if field.step -%}
+{% if field.choices -%}
+<select id="{{ field.key }}" name="{{ field.key }}">
+  {%- for value, label in field.choices %}
+  <option value="{{ value }}"{% if value == values[field.key] %} selected{% endif %}>{{ label }}</option>
+  {%- endfor %}
+</select>
+{%- elif field.step -%}
 <input
   type="number"
   id="{{ field.key }}"

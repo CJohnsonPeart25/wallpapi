@@ -17,7 +17,7 @@ from wallpapi import evidence_log, settings
 from wallpapi.taste.judgement import Judgement, Shown, instant
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, LegacyEntry, LegacyTileResponse
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 """The last numbered step. Steps apply by number, in order, so the numbers stay contiguous."""
 
 
@@ -231,6 +231,8 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         (*((statement, ()) for statement in _MIGRATION_18), *seed_settings),
         # 19: the **Filters**' minimum resolution and ratios become the first **Shape** (ADR 0032).
         (_shapes_from_filters, *seed_settings),
+        # 20: the **Displays** the rotation has seen, and the rotation settings (ADR 0033).
+        ((_CREATE_DISPLAYS, ()), *seed_settings),
     )
 
 
@@ -645,6 +647,26 @@ last) walks it backwards. An index on `(recorded_at, id)` would leave each a sor
 
 
 _SEED_SETTING = "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING"
+
+
+_CREATE_DISPLAYS = """
+CREATE TABLE displays (
+    id                   TEXT PRIMARY KEY,
+    x                    INTEGER NOT NULL,
+    y                    INTEGER NOT NULL,
+    width                INTEGER NOT NULL,
+    height               INTEGER NOT NULL,
+    last_seen_at         TEXT NOT NULL,
+    current_wallpaper_id TEXT,
+    current_added_at     TEXT,
+    next_change_at       TEXT
+)
+"""
+"""Migration 20: every **Display** the rotation has seen, kept when it is detached so it comes back as it
+was. The OS's id (a device path on Windows), its last position and pixel size, the picture it shows with
+that picture's date added when it was shown, and when its next change is due. Only `rotation.py` reads or
+writes it. No foreign key on the picture: a **Display** keeps showing what it shows whatever the log says.
+"""
 
 
 _CREATE_POOL = """
