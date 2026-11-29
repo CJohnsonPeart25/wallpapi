@@ -1,6 +1,6 @@
 # Every automatic check in Done, on every PR and on main, through the same lefthook config as the git hooks.
 # Linux and Windows both run it, so a Windows-only break shows on the PR. The Windows job has no real monitor,
-# so the Desktop contract test stays off there.
+# so the Desktop contract test stays off there: WALLPAPI_DESKTOP_CONTRACT is left unset.
 name: check
 
 on:

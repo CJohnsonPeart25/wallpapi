@@ -14,6 +14,7 @@ dependencies = [
     "httpx2>=2.13",
     "onnxruntime>=1.20",
     "pillow>=11.0",
+    "comtypes>=1.4; sys_platform == 'win32'",
 ]
 
 [dependency-groups]
@@ -40,6 +41,10 @@ src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Its imports follow `assert sys.platform == "win32"`, so other platforms never resolve them.
+"src/wallpapi/desktop_windows.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["wallpapi", "tests"]
