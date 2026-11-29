@@ -1,6 +1,6 @@
 """The rotation, driven through its seam: a real database, the fake **Desktop**, a clock moved by hand.
 
-Each **Display** walks its **ring** of available **Favourites** in date added order, and every **Display**
+Each **Display** walks its **ring** of available **Favourites** by date added, and every **Display**
 due at a **tick** changes on it. Everything is checked through what the fake **Desktop** was asked to show.
 On a rig, not the harness (invariant 14): the **Library** over the same in-memory database records each
 **Favourite**'s file, and since the fake writer writes nothing, a test puts the file on the disk itself.
@@ -84,7 +84,7 @@ def _next_interval(rig: RotationRig) -> None:
     _tick(rig)
 
 
-def test_each_display_walks_its_favourites_in_date_added_order_and_wraps_to_the_oldest(
+def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
     # Added in an order that is not their id order.

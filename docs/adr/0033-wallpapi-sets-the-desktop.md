@@ -47,7 +47,7 @@ left the ring is put back at its own place for the walk. Date added is a **Favou
 rotation asks the folder that much, lazily along the walk, and nothing more.
 
 **Known limit of the tracer bullet: same-shaped Displays move in lockstep.** Each **Display** walks the one
-ring alone, from the same start, so two monitors of one shape show the same picture together. Keeping them
+ring alone, from the same start, so two **Displays** of one shape show the same picture together. Keeping them
 apart (story 19) needs a rule for what one **Display** holding a picture means to another's walk, which
 Next (wallpapi-vjs.2) and random (wallpapi-vjs.6) also depend on; it is filed as its own issue.
 
@@ -64,12 +64,12 @@ Next (wallpapi-vjs.2) and random (wallpapi-vjs.6) also depend on; it is filed as
 ## Alternatives considered
 
 **Keep Windows' slideshow and only arrange the folder.** Rejected: the slideshow has one folder for all
-monitors, its own order, and no idea of shapes; arranging files cannot express a ring per **Display**.
+**Displays**, its own order, and no idea of shapes; arranging files cannot express a ring per **Display**.
 
 **Store the ring, or an index into it.** Rejected: an index shifts when a **Favourite** before it leaves,
 and a stored ring goes stale on every **History** edit. Rebuilding costs one read of the **Favourites**, and
 only when a **Display** changes.
 
 **Wait until the next change is due instead of ticking each second.** Rejected: every settings save, a
-first **Favourite** and a new monitor would each need to wake the loop. A one-second `stop_event.wait`
+first **Favourite** and a new **Display** would each need to wake the loop. A one-second `stop_event.wait`
 keeps shutdown prompt (invariant 12) and sees every change on the next **tick**.

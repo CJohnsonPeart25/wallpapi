@@ -1,5 +1,5 @@
-"""**Rings**: the order a **Display** walks its **Favourites** in, one builder per **mode**, and the one walk
-onward round any of them.
+"""**Rings**: how a **Display** walks its **Favourites**, one builder per **mode**, and the one walk onward
+round any of them.
 
 A ring is never stored. The rotation rebuilds it from the **Favourites** each time it changes a **Display**,
 so one added or overturned joins or leaves it at once, and walks it with `onward` from the picture the
