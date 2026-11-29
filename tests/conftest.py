@@ -239,6 +239,12 @@ def batch_id_of(body: str) -> str:
     return match.group(1)
 
 
+def favourite_ids(connection: sqlite3.Connection) -> list[str]:
+    """Every **Wallpaper** that resolves to a **Favourite** now, by id: `evidence_log.favourites` without
+    the time each was decided."""
+    return [each.wallpaper_id for each in evidence_log.favourites(connection)]
+
+
 def favourite(harness: Harness, *wallpaper_ids: str) -> None:
     """Mint a **Batch**, mark these **Favourite** and submit it. They must all be in that **Batch**."""
     batch = live(harness)

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import committing_as, decided_wallpapers
+from tests.conftest import committing_as, decided_wallpapers, favourite_ids
 from tests.fakes import FakeClock
 from wallpapi import evidence_log, pool, storage
 from wallpapi.evidence_log import HISTORY_PAGE_SIZE, HistoryEntry, HistoryRefused, ResolvedVerdict
@@ -705,6 +705,31 @@ def test_ranking_reads_each_of_tastes_example_cases_at_its_standing(
     }
 
 
+_CASES_WITH_A_FAVOURITE = tuple(
+    case
+    for case in EXAMPLE_CASES
+    if any(standing.value is LegacyEntry.FAVOURITE for standing in case.standing.values())
+)
+
+
+@pytest.mark.parametrize("case", _CASES_WITH_A_FAVOURITE, ids=[case.name for case in _CASES_WITH_A_FAVOURITE])
+def test_each_favourite_is_dated_by_the_judgement_tastes_rule_says_decides_it(
+    connection: sqlite3.Connection, case: ExampleCase
+) -> None:
+    """Date added as the rotation reads it, held to taste's cases: a **Favourite** is added when the
+    **Judgement** that decides its standing was recorded, not when it was first starred."""
+    _write_case(connection, case)
+    recorded = {said.judgement_id: said.recorded_at for said in case.said}
+
+    favourites = {key(f.wallpaper_id): f.decided_at for f in evidence_log.favourites(connection)}
+
+    assert favourites == {
+        item: recorded[standing.judgement_id]
+        for item, standing in case.standing.items()
+        if standing.value is LegacyEntry.FAVOURITE
+    }
+
+
 def _standing_in_sql(connection: sqlite3.Connection) -> dict[str, tuple[str, float]]:
     listing = evidence_log.history(connection)
     assert listing.pages == 1
@@ -1101,7 +1126,7 @@ def test_favourites_are_what_resolves_to_favourite_now(connection: sqlite3.Conne
         converted(("wp0005", LegacyEntry.CLEARED), at=LATER),
     )
 
-    assert evidence_log.favourites(connection) == ["wp0001", "wp0003", "wp0006"], "by id, for a seeded draw"
+    assert favourite_ids(connection) == ["wp0001", "wp0003", "wp0006"], "by id, for a seeded draw"
 
 
 def test_the_lookalike_subjects_are_what_resolves_to_favourite_or_like_now(

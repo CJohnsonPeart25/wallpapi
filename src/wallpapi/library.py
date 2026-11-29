@@ -2,15 +2,17 @@
 guard every write and deletion passes, and the writer behind them. Nothing else reads or writes
 `library_files`.
 
-Nothing is ever read back out of the **Library**, and the writer has no "does this exist" method. The one
-question ever asked of the folder, whether a recorded path is still there, is the **Favourite** download's.
-Both operations run after the **Evidence log** has committed and take a connection, not a write handle: each
-file is downloaded first and recorded in a short transaction of its own, so no network call is ever made
-inside a write (ADR 0006).
+wallpapi never lists the **Library** or opens a file in it, and the writer has no "does this exist" method.
+The one question ever asked of the folder, whether a recorded path is still there, is asked by the
+**Favourite** download and by the rotation (`on_disk`), always after the guard; the rotation hands the path
+to the **Desktop**, and the OS reads the file (ADR 0033). Both reconciling operations run after the
+**Evidence log** has committed and take a connection, not a write handle: each file is downloaded first and
+recorded in a short transaction of its own, so no network call is ever made inside a write (ADR 0006).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 import sqlite3
@@ -256,6 +258,47 @@ class DownloadingLibraryWriter:
         self._client.close()
 
 
+@dataclass(frozen=True, slots=True)
+class FavouriteFile:
+    """One **Favourite** as the rotation reads it: its date added, and its recorded file once confined to
+    today's **Library path**, or `None` when it has no record or the record is outside it."""
+
+    wallpaper_id: str
+    added_at: dt.datetime
+    path: Path | None
+
+
+def favourite_files(connection: sqlite3.Connection, library_path: Path) -> list[FavouriteFile]:
+    """Every **Favourite** with its date added and its confined recorded file, in id order, from one read.
+
+    Nothing here stats a path: whether the file is there is `on_disk`'s question, asked only of the few the
+    rotation walks to, and only after the guard.
+    """
+    with storage.read(connection):
+        favourites = evidence_log.favourites(connection)
+        rows = sql.select_in(
+            connection,
+            [each.wallpaper_id for each in favourites],
+            lambda marks: f"SELECT wallpaper_id, path FROM library_files WHERE wallpaper_id IN ({marks})",
+        )
+    recorded = {str(row["wallpaper_id"]): Path(str(row["path"])) for row in rows}
+    return [
+        FavouriteFile(
+            wallpaper_id=each.wallpaper_id,
+            added_at=each.decided_at,
+            path=None
+            if (path := recorded.get(each.wallpaper_id)) is None
+            else confined_to_library(path, library_path),
+        )
+        for each in favourites
+    ]
+
+
+def on_disk(path: Path) -> bool:
+    """Whether a confined recorded file is there to show: a regular file, not a folder or nothing."""
+    return path.is_file()
+
+
 def _candidates(connection: sqlite3.Connection) -> tuple[set[str], list[sqlite3.Row]]:
     """The **Favourites**, and every row a reconciliation might act on: a **Favourite**, or one holding a
     recorded file. In id order.
@@ -267,7 +310,7 @@ def _candidates(connection: sqlite3.Connection) -> tuple[set[str], list[sqlite3.
     so a write committed meanwhile cannot fall between them; every caller reconciles after its write commits.
     """
     with storage.read(connection):
-        favourites = evidence_log.favourites(connection)
+        favourites = [each.wallpaper_id for each in evidence_log.favourites(connection)]
         recorded = connection.execute(f"{_LIBRARY_CANDIDATES} WHERE f.wallpaper_id IS NOT NULL").fetchall()
         wanted = sql.select_in(
             connection, favourites, lambda marks: f"{_LIBRARY_CANDIDATES} WHERE w.id IN ({marks})"

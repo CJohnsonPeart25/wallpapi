@@ -145,6 +145,15 @@ class DecidedWallpaper:
 
 
 @dataclass(frozen=True, slots=True)
+class DecidedFavourite:
+    """One **Wallpaper** standing at **Favourite**, and when the **Judgement** that decided that was
+    recorded: its date added."""
+
+    wallpaper_id: str
+    decided_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
 class Standing:
     """What ranking reads of the **Evidence log** (ADR 0030): every decided **Wallpaper** at its standing,
     in id order, and the position of the newest **Judgement**, which the **Ranking stamp** names.
@@ -541,10 +550,16 @@ def history_entry(connection: sqlite3.Connection, wallpaper_id: str) -> HistoryE
     return None if row is None else _history_entry_from(row)
 
 
-def favourites(connection: sqlite3.Connection) -> list[str]:
-    """Every **Wallpaper** that resolves to a **Favourite**, by id so a seeded draw repeats."""
-    query = _resolution_query("SELECT wallpaper_id FROM resolution WHERE resolved = ? ORDER BY wallpaper_id")
-    return [str(row["wallpaper_id"]) for row in connection.execute(query, (Verdict.FAVOURITE.value,))]
+def favourites(connection: sqlite3.Connection) -> list[DecidedFavourite]:
+    """Every **Wallpaper** that resolves to a **Favourite**, with when that was decided: the one read of the
+    **Favourites**, for the **Library** and for date added alike. By id, so a seeded draw repeats."""
+    query = _resolution_query(
+        "SELECT wallpaper_id, decided_at FROM resolution WHERE resolved = ? ORDER BY wallpaper_id"
+    )
+    return [
+        DecidedFavourite(wallpaper_id=str(row["wallpaper_id"]), decided_at=_moment(row["decided_at"]))
+        for row in connection.execute(query, (Verdict.FAVOURITE.value,))
+    ]
 
 
 def lookalike_subjects(connection: sqlite3.Connection) -> list[str]:
