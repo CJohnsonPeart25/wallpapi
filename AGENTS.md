@@ -91,9 +91,9 @@ Design intent no test can hold. Numbers are stable and never reused, because ADR
   rest is used (ADR 0020). Any other API caller shares the refill's limiter. Image hosts have no published
   limit; throttle them modestly.
 - No API key: purity is fixed to SFW.
-- `create_app(modules, refill=True)` starts the three background loops (`compose.background_loops`), off by
+- `create_app(modules, refill=True)` starts the four background loops (`compose.background_loops`), off by
   default so no test starts one. `build_app` in `main.py` is the only caller that turns it on, and is
-  untested: lose that line and nothing fills.
+  untested: lose that line and nothing fills, and nothing rotates.
 
 ## Deferred decisions
 
@@ -110,5 +110,8 @@ Decided, not built. Defer explicitly; do not quietly forget.
   either against yet (ADR 0028).
 - Showing decided **Wallpapers** again: must answer near-duplicates; dormant pre-marking waits for it.
 - **Dud** build-up in the **Pool**: for now, **Ignore** a page of them and submit, or reset the **Pool**
-  (`reset-pool`, ADR 0025). Not **Ban**: it spreads −100 and grows the **Dud** zone (ADR 0023).
+  (from Settings, or `reset-pool` then a restart so a spent **Shape** is searched again; ADR 0025,
+  ADR 0032). Not **Ban**: it spreads −100 and grows the **Dud** zone (ADR 0023).
+- A **Shape** that runs dry: spent until a restart, an edit of it or a **Pool reset** from Settings;
+  vjs.9's rest until the next day replaces it, and its ceiling the even share (ADR 0032).
 - An outlier guard on the varied **Unknown** draw: the learning loop is the guard for now (ADR 0018).

@@ -1,6 +1,6 @@
-"""One background loop on its own thread: the shell the refill, the **Similarity provider**'s upkeep and the
-thumbnail downloader share. What each loop does, and every wait in it, belongs to its module; this starts it
-and stops it.
+"""One background loop on its own thread: the shell the refill, the **Similarity provider**'s upkeep, the
+thumbnail downloader and the rotation share. What each loop does, and every wait in it, belongs to its
+module; this starts it and stops it.
 """
 
 from __future__ import annotations

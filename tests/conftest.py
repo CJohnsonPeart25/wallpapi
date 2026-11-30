@@ -34,6 +34,7 @@ from numpy.typing import NDArray
 from tests.fakes import (
     THUMBNAIL_BYTES,
     FakeClock,
+    FakeDesktop,
     FakeLibraryWriter,
     FakeSimilarities,
     FakeWallhavenClient,
@@ -45,6 +46,7 @@ from tests.fakes import (
 from wallpapi import batches, evidence_log, lineup, pool, settings, storage, workflows
 from wallpapi.batches import Batch, Batches, SubmissionRefused, Submitted
 from wallpapi.compose import Modules, compose
+from wallpapi.desktop import Display
 from wallpapi.evidence_log import HistoryEntry, HistoryRefused, Theme
 from wallpapi.library import FavouriteDownload, Library, LibraryReconciliation, LibraryWriter
 from wallpapi.lineup import Champion, Gauntleted, Lineup, LineupRefused, Lineups, Ordered, Picked
@@ -119,6 +121,7 @@ class Harness:
     embed: StubEmbed
     model: ModelOnDisk
     clock: FakeClock
+    desktop: FakeDesktop
 
     def connect(self) -> sqlite3.Connection:
         """This thread's connection, as the routes and workflows get it."""
@@ -154,6 +157,7 @@ def make_harness(
     vectors: Mapping[str, NDArray[np.float32]] | None = None,
     embed_batch: int = EMBED_BATCH,
     library: LibraryWriter | None = None,
+    displays: Sequence[Display] = (),
 ) -> Harness:
     """Build the modules over `db_path`, with `fill_pool` refill steps already run (one page each).
 
@@ -161,7 +165,8 @@ def make_harness(
     `{(pool id, decided id): value}` for the injected matrix, a **Wallpaper** against itself 1.0 and
     everything unnamed 0.0; `vectors` are **Embeddings** already stored. The model is not yet fetched, so
     the page shows the "still starting up" notice until the upkeep has caught up. `library` replaces the fake
-    writer the **Library** gets, for the tests of the real one.
+    writer the **Library** gets, for the tests of the real one. `displays` are what the fake **Desktop**
+    reports attached.
     """
     wallhaven = FakeWallhavenClient(
         catalogue_of(24) if catalogue is None else catalogue,
@@ -180,6 +185,7 @@ def make_harness(
     model = ModelOnDisk()
     embeddings = Embeddings(store, embed, model, fallback=similarity, batch=embed_batch)
     clock = FakeClock(now)
+    desktop = FakeDesktop(*displays)
     modules = compose(
         db_path=db_path,
         thumbnail_dir=db_path.parent / "thumbnails",
@@ -190,6 +196,7 @@ def make_harness(
         refill_random_source=SeededRandom(seed),
         lineup_random_source=SeededRandom(seed),
         clock=clock,
+        desktop=desktop,
     )
     harness = Harness(
         modules=modules,
@@ -201,6 +208,7 @@ def make_harness(
         embed=embed,
         model=model,
         clock=clock,
+        desktop=desktop,
     )
     harness.fill_pool(fill_pool)
     return harness
@@ -237,6 +245,12 @@ def batch_id_of(body: str) -> str:
     match = BATCH_ID.search(body)
     assert match is not None, "the page must carry the Batch ID it will submit"
     return match.group(1)
+
+
+def favourite_ids(connection: sqlite3.Connection) -> list[str]:
+    """Every **Wallpaper** that resolves to a **Favourite** now, by id: `evidence_log.favourites` without
+    the time each was decided."""
+    return [each.wallpaper_id for each in evidence_log.favourites(connection)]
 
 
 def favourite(harness: Harness, *wallpaper_ids: str) -> None:

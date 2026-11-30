@@ -11,15 +11,17 @@ so the caller can do its own work in the same one. Reads take any connection.
 
 from __future__ import annotations
 
+import json
 import math
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NoReturn, Self, cast, overload
+from typing import Any, Final, NoReturn, Self, cast, overload
 
 from wallpapi.model import Mix
+from wallpapi.taste.shape import Shape, ratio_value
 
 MIN_BATCH_SIZE = 1
 MAX_BATCH_SIZE = 64
@@ -62,14 +64,22 @@ SUPERSEDED_POOL_TARGET_SIZE = 2000
 """The target ADR 0005 seeded, kept only because migration 10 has to recognise it."""
 
 MAX_FILTER_PIXELS = 30_000
-"""The largest minimum resolution accepted, per axis. Anything above it is a typo and an empty **Pool**."""
+"""The largest minimum resolution a **Shape** accepts, per axis. Anything above it is a typo and an empty
+**Pool**."""
 
 DEFAULT_MIN_WIDTH = 2560
 DEFAULT_MIN_HEIGHT = 1440
 """1440p as a minimum (`atleast`): native 1440p and larger, not upscaled 1080p."""
 
 DEFAULT_ALLOWED_RATIOS = ("16x9", "16x10", "21x9")
-"""The shapes a desktop monitor actually is: widescreen, 16:10 and ultrawide."""
+"""The ratios a desktop monitor actually is: widescreen, 16:10 and ultrawide."""
+
+DEFAULT_SHAPES = (
+    Shape(ratios=DEFAULT_ALLOWED_RATIOS, min_width=DEFAULT_MIN_WIDTH, min_height=DEFAULT_MIN_HEIGHT),
+)
+"""One landscape **Shape** at 1440p: the seed for an empty database, and what a refused `shapes` row reads
+as. Migration 19 builds the one **Shape** of a database from before **Shapes** out of the same three
+defaults."""
 
 WALLHAVEN_RATIOS = frozenset(
     {"16x9", "16x10", "21x9", "32x9", "48x9", "9x16", "10x16", "9x18", "1x1", "3x2", "4x3", "5x4"}
@@ -77,6 +87,9 @@ WALLHAVEN_RATIOS = frozenset(
 """The `ratios=` values Wallhaven accepts. An unrecognised one is not an error there, just a different
 search.
 """
+
+_RATIOS_TALL_TO_WIDE = ", ".join(sorted(WALLHAVEN_RATIOS, key=lambda named: ratio_value(named) or 0.0))
+"""`WALLHAVEN_RATIOS` as a refusal lists them: from the tallest to the widest."""
 
 DEFAULT_MIN_FAVOURITES = 10
 """Skips the long tail nobody has looked at. Applied locally: Wallhaven's search has no parameter for it."""
@@ -142,7 +155,24 @@ class SettingsRefused:
         EMPTY = "empty_value"
         NOT_ABSOLUTE = "not_absolute"
         NOT_A_WALLHAVEN_RATIO = "not_a_wallhaven_ratio"
+        NOT_A_CHOICE = "not_a_choice"
         """The ways a field's text is refused, shared by every field; `SettingsRefused.field` says which."""
+
+        SHAPES_INVALID = "shapes_invalid"
+        """The stored **Shapes** are not a JSON list of them."""
+
+        SHAPE_RATIOS_INVALID = "shape_ratios_invalid"
+        SHAPE_RESOLUTION_INVALID = "shape_resolution_invalid"
+        """The two ways `validated_shape` refuses, so the form can say which field is wrong."""
+
+        SHAPE_UNKNOWN = "shape_unknown"
+        """The **Shape** an edit or a removal names is not listed: changed in another tab, or never was."""
+
+        SHAPE_DUPLICATE = "shape_duplicate"
+        """That **Shape** is listed already."""
+
+        SHAPE_LAST = "shape_last"
+        """Removing it would leave no **Shape**, and so nothing the **Pool** could admit."""
 
         ACTIVE_MIX_UNKNOWN = "active_mix_unknown"
         """No stored **Mix** goes by that name."""
@@ -193,9 +223,9 @@ class Section:
 _UNHEADED = Section()
 _FILTERS = Section(
     heading="Filters",
-    intro="The hard rules a wallpaper must pass before it joins the pool. Changing them drops undecided pool "
-    "wallpapers that no longer pass; anything you have already judged stays, and so does the batch on "
-    "screen. Only safe-for-work wallpapers are ever fetched.",
+    intro="The hard rule a wallpaper must pass, as well as fitting one of the shapes below, before it joins "
+    "the pool. Changing it drops undecided pool wallpapers that no longer pass; anything you have already "
+    "judged stays, and so does the batch on screen. Only safe-for-work wallpapers are ever fetched.",
 )
 _POOL = Section(heading="Pool")
 _SCORING = Section(
@@ -205,6 +235,12 @@ _SCORING = Section(
     "nothing has to be rebuilt. Both are starting points rather than tuned numbers.",
 )
 _THUMBNAILS = Section(heading="Thumbnails")
+_ROTATION = Section(
+    heading="Rotation",
+    intro="wallpapi sets each display's wallpaper from your favourites, oldest first, and leaves the desktop "
+    "alone until one of them is in the library folder. Turn it off to point Windows' own slideshow at the "
+    "library folder instead; the last wallpapers stay where they are.",
+)
 
 
 class Field[T]:
@@ -224,13 +260,13 @@ class Field[T]:
         message: str | Mapping[_Reason, str],
         minimum: float | None = None,
         maximum: float | None = None,
-        choices: Sequence[str] = (),
         on_form: bool = True,
         admit: Callable[[sqlite3.Connection, T], _Reason | None] | None = None,
         section: Section | None = None,
         label: str = "",
         help: str = "",
         step: str | None = None,
+        choices: Sequence[tuple[str, str]] = (),
     ) -> None:
         self.default = default
         self.parse = parse
@@ -238,13 +274,12 @@ class Field[T]:
         self.text = text
         """A typed value as stored, and as the form shows it: `parse(text(value)) == value`."""
         self.message = message
-        """The refusal in words: one for every reason, or one per reason. `{minimum}`, `{maximum}` and
-        `{choices}` are filled in.
+        """The refusal in words: one for every reason, or one per reason. `{minimum}` and `{maximum}` are
+        filled in.
         """
         self.minimum = minimum
         self.maximum = maximum
-        self.choices = choices
-        """The bounds and choices the form shows: the same numbers `parse` holds the value to."""
+        """The bounds the form shows: the same numbers `parse` holds the value to."""
         self.on_form = on_form
         """Whether the settings form carries it. The active **Mix** is chosen on the **Batch** page."""
         self.admit = admit
@@ -255,7 +290,10 @@ class Field[T]:
         self.help = help
         """The hint under the input, filled in like `message`: read it as `hint`."""
         self.step = step
-        """The number input's step, as the form writes it. No step is a text input."""
+        """The number input's step, as the form writes it. No step and no choices is a text input."""
+        self.choices = tuple(choices)
+        """Each option's stored text and its label, for a field picked from a list: a `<select>`, so every
+        option posts, a boolean's off included. Exactly the texts `parse` accepts."""
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.key = name
@@ -278,11 +316,65 @@ class Field[T]:
 
     @property
     def hint(self) -> str:
-        """The help under the input, with this field's own bounds and choices in it."""
+        """The help under the input, with this field's own bounds in it."""
         return self._filled(self.help)
 
     def _filled(self, template: str) -> str:
-        return template.format(minimum=self.minimum, maximum=self.maximum, choices=", ".join(self.choices))
+        return template.format(minimum=self.minimum, maximum=self.maximum)
+
+
+def _choice[T](
+    *,
+    default: T,
+    options: Sequence[tuple[T, str]],
+    text: Callable[[T], str] = str,
+    message: str,
+    section: Section,
+    label: str,
+    help: str,
+) -> Field[T]:
+    """A setting picked from a fixed list, each option a value and its label: stored as `text(value)`, and
+    anything but one of those texts refused. A boolean is a choice of two."""
+    by_text = {text(value): value for value, _ in options}
+
+    def parse(posted: str) -> T | _Reason:
+        chosen = by_text.get(posted.strip())
+        return SettingsRefused.Reason.NOT_A_CHOICE if chosen is None else chosen
+
+    return Field(
+        default=default,
+        parse=parse,
+        text=text,
+        message=message,
+        section=section,
+        label=label,
+        help=help,
+        choices=[(text(value), name) for value, name in options],
+    )
+
+
+def _on_off(value: bool) -> str:
+    return "on" if value else "off"
+
+
+ROTATION_INTERVALS: Final = (
+    (10, "10 seconds"),
+    (30, "30 seconds"),
+    (60, "1 minute"),
+    (300, "5 minutes"),
+    (900, "15 minutes"),
+    (1800, "30 minutes"),
+    (3600, "1 hour"),
+    (10800, "3 hours"),
+    (21600, "6 hours"),
+    (43200, "12 hours"),
+    (86400, "1 day"),
+)
+"""The **Display** intervals, in seconds, each dividing the next: **Displays** on any two change together
+whenever the longer one falls due, on the shared **tick**."""
+
+DEFAULT_ROTATION_INTERVAL = 1800
+"""Half an hour, as Windows' own slideshow starts."""
 
 
 def _whole(
@@ -385,6 +477,93 @@ def _wallhaven_ratios(text: str) -> tuple[str, ...] | _Reason:
     return named
 
 
+def validated_shape(
+    ratios: str | Sequence[str], *, min_width: int | str, min_height: int | str
+) -> Shape | SettingsRefused.Reason:
+    """A **Shape**, or the reason those values are not one. The one place that decides what a **Shape** is.
+
+    Ratios Wallhaven knows, comma-separated or listed, trimmed and de-duplicated in order, at least one; each
+    minimum a whole number of pixels from 0 to `MAX_FILTER_PIXELS`, 0 being no minimum on that axis.
+    """
+    named = _wallhaven_ratios(ratios if isinstance(ratios, str) else ",".join(ratios))
+    if isinstance(named, SettingsRefused.Reason):
+        return SettingsRefused.Reason.SHAPE_RATIOS_INVALID
+    minimums = [_whole_number(value) for value in (min_width, min_height)]
+    if any(pixels is None or not 0 <= pixels <= MAX_FILTER_PIXELS for pixels in minimums):
+        return SettingsRefused.Reason.SHAPE_RESOLUTION_INVALID
+    width, height = (pixels or 0 for pixels in minimums)
+    return Shape(ratios=named, min_width=width, min_height=height)
+
+
+def _shapes(text: str) -> tuple[Shape, ...] | _Reason:
+    """The **Shapes**, from the JSON `_shapes_text` writes, or the reason they are not.
+
+    A listed item `validated_shape` refuses is dropped, as `list_mixes` drops a bad row, and a repeat is
+    dropped in order; a list with nothing left is refused, so `get` falls back to `DEFAULT_SHAPES`.
+    """
+    try:
+        listed: object = json.loads(text)
+    except ValueError:
+        return SettingsRefused.Reason.SHAPES_INVALID
+    if not isinstance(listed, list):
+        return SettingsRefused.Reason.SHAPES_INVALID
+    shapes: list[Shape] = []
+    for item in cast(list[object], listed):
+        shape = _listed_shape(item)
+        if shape is not None and shape not in shapes:
+            shapes.append(shape)
+    return tuple(shapes) or SettingsRefused.Reason.EMPTY
+
+
+def _listed_shape(item: object) -> Shape | None:
+    """One item of the stored list as a **Shape**, or `None` for an item that is not one."""
+    if not isinstance(item, dict):
+        return None
+    fields = cast(dict[str, object], item)
+    ratios, min_width, min_height = (fields.get(key) for key in ("ratios", "min_width", "min_height"))
+    if not isinstance(ratios, list) or not all(isinstance(r, str) for r in cast(list[object], ratios)):
+        return None
+    # `True` is an `int` to Python and `1.5` would be truncated: only a JSON integer is a minimum.
+    if not all(type(pixels) is int for pixels in (min_width, min_height)):
+        return None
+    shape = validated_shape(
+        cast(list[str], ratios), min_width=cast(int, min_width), min_height=cast(int, min_height)
+    )
+    return shape if isinstance(shape, Shape) else None
+
+
+def _shapes_text(shapes: Sequence[Shape]) -> str:
+    """The **Shapes** as stored: compact JSON, one object a **Shape**, in list order."""
+    return json.dumps([_shape_item(shape) for shape in shapes], separators=(",", ":"))
+
+
+def _shape_item(shape: Shape) -> dict[str, object]:
+    """One **Shape** as one item of the stored list."""
+    return {"ratios": list(shape.ratios), "min_width": shape.min_width, "min_height": shape.min_height}
+
+
+def shape_from_filters(min_width: str | None, min_height: str | None, allowed_ratios: str | None) -> Shape:
+    """The one **Shape** a database from before **Shapes** filtered by, from its three stored rows: each part
+    missing or refused takes its old default, as `get` read it. Kept only because migration 19 has to
+    recognise them.
+    """
+    default = DEFAULT_SHAPES[0]
+    ratios = _wallhaven_ratios(allowed_ratios) if allowed_ratios is not None else default.ratios
+    width = _filter_pixels(min_width, default.min_width)
+    height = _filter_pixels(min_height, default.min_height)
+    return Shape(
+        ratios=default.ratios if isinstance(ratios, SettingsRefused.Reason) else ratios,
+        min_width=width,
+        min_height=height,
+    )
+
+
+def _filter_pixels(stored: str | None, default: int) -> int:
+    """A stored minimum read as the old `min_width` and `min_height` fields read it, else `default`."""
+    pixels = None if stored is None else _whole_number(stored)
+    return default if pixels is None or not 0 <= pixels <= MAX_FILTER_PIXELS else pixels
+
+
 def _mix_name(text: str) -> str | _Reason:
     """The active **Mix**'s name, trimmed. Which names exist is `_a_stored_mix`'s question."""
     return text.strip() or SettingsRefused.Reason.ACTIVE_MIX_UNKNOWN
@@ -446,34 +625,32 @@ class Settings:
         help="An absolute path. Favourites are downloaded here; the folder is created the first time one is "
         "written.",
     )
-    min_width = _whole(
-        default=DEFAULT_MIN_WIDTH,
-        minimum=0,
-        maximum=MAX_FILTER_PIXELS,
-        message="Minimum width must be a whole number of pixels from {minimum} to {maximum}.",
-        section=_FILTERS,
-        label="Minimum width",
-        help="Pixels. A minimum, not an exact size — anything larger counts.",
+    shapes = Field(
+        default=DEFAULT_SHAPES,
+        parse=_shapes,
+        text=_shapes_text,
+        on_form=False,
+        message={
+            SettingsRefused.Reason.EMPTY: "There must be at least one shape.",
+            SettingsRefused.Reason.SHAPES_INVALID: "Shapes must be a list of ratios, each with a minimum "
+            "width and height.",
+            SettingsRefused.Reason.SHAPE_RATIOS_INVALID: "A shape's ratios must be ones Wallhaven knows, "
+            f"separated by commas: {_RATIOS_TALL_TO_WIDE}.",
+            SettingsRefused.Reason.SHAPE_RESOLUTION_INVALID: "A shape's minimum width and height must each "
+            f"be a whole number of pixels from 0 to {MAX_FILTER_PIXELS}.",
+            SettingsRefused.Reason.SHAPE_UNKNOWN: "That shape is no longer listed — it may have been changed "
+            "in another tab.",
+            SettingsRefused.Reason.SHAPE_DUPLICATE: "That shape is listed already.",
+            SettingsRefused.Reason.SHAPE_LAST: "There must be at least one shape: add another before "
+            "removing this one.",
+        },
     )
-    min_height = _whole(
-        default=DEFAULT_MIN_HEIGHT,
-        minimum=0,
-        maximum=MAX_FILTER_PIXELS,
-        message="Minimum height must be a whole number of pixels from {minimum} to {maximum}.",
-        section=_FILTERS,
-        label="Minimum height",
-        help="Pixels. Set either to 0 to stop filtering on that side.",
-    )
-    allowed_ratios = Field(
-        default=DEFAULT_ALLOWED_RATIOS,
-        parse=_wallhaven_ratios,
-        text=",".join,
-        choices=sorted(WALLHAVEN_RATIOS),
-        message="Allowed ratios must be a comma-separated list of ratios Wallhaven knows: {choices}.",
-        section=_FILTERS,
-        label="Allowed ratios",
-        help="Comma-separated, from {choices}.",
-    )
+    """The **Shapes** a wallpaper may fit, in list order, each with its ratios and minimum resolution: the
+    **Pool** admits one that satisfies any of them, and the **Refill** walks each (ADR 0032).
+
+    One row of JSON, so `Settings` carries the list like any other value; the **Shapes** section of the page
+    edits it a **Shape** at a time.
+    """
     # No ceiling: no number of favourites is clearly a typo.
     min_favourites = _whole(
         default=DEFAULT_MIN_FAVOURITES,
@@ -491,8 +668,9 @@ class Settings:
         message="Pool target size must be a whole number between {minimum} and {maximum}.",
         section=_POOL,
         label="Pool target size",
-        help="How many filtered wallpapers to keep waiting. The background refill fetches at up to the "
-        "API budget until the pool reaches this, then idles.",
+        help="How many filtered wallpapers to keep waiting, split evenly across the shapes. The background "
+        "refill fetches each shape at up to the API budget until it has its share, and idles once the pool "
+        "reaches this.",
     )
     api_calls_per_minute = _whole(
         default=DEFAULT_API_CALLS_PER_MINUTE,
@@ -540,6 +718,24 @@ class Settings:
         "— so this only limits the ones still waiting in the pool. Anything deleted is fetched again the "
         "next time it is shown.",
     )
+    rotation = _choice(
+        default=True,
+        options=((True, "On"), (False, "Off")),
+        text=_on_off,
+        message="Rotation is either on or off.",
+        section=_ROTATION,
+        label="Rotate wallpapers",
+        help="On by default. Every display steps through your favourites in the order you added them.",
+    )
+    rotation_interval = _choice(
+        default=DEFAULT_ROTATION_INTERVAL,
+        options=ROTATION_INTERVALS,
+        message="Choose one of the listed intervals.",
+        section=_ROTATION,
+        label="Change every",
+        help="Displays change together on one shared tick. A new interval applies after each display's "
+        "next change.",
+    )
     active_mix = Field(
         default=DEFAULT_ACTIVE_MIX,
         parse=_mix_name,
@@ -566,16 +762,6 @@ class Settings:
 
     def __repr__(self) -> str:
         return f"Settings({', '.join(f'{key}={value!r}' for key, value in self.__dict__.items())})"
-
-    @property
-    def atleast(self) -> str:
-        """The minimum resolution in Wallhaven's `WxH` spelling."""
-        return f"{self.min_width}x{self.min_height}"
-
-    @property
-    def ratios(self) -> str:
-        """The allowed ratios in Wallhaven's comma-separated spelling."""
-        return ",".join(self.allowed_ratios)
 
 
 FIELDS: tuple[Field[Any], ...] = tuple(
@@ -632,7 +818,7 @@ def update(write: sqlite3.Connection, **fields: object) -> Settings | SettingsRe
         posted = fields.get(field.key)
         if posted is None:
             continue
-        parsed = field.parse(_as_text(posted))
+        parsed = field.parse(posted if isinstance(posted, str) else field.text(posted))
         refused = parsed if isinstance(parsed, SettingsRefused.Reason) else None
         if refused is None and field.admit is not None:
             refused = field.admit(write, parsed)
@@ -651,13 +837,126 @@ def form_values(current: Settings) -> dict[str, str]:
     return {field.key: field.text(getattr(current, field.key)) for field in FORM_FIELDS}
 
 
-def _as_text(value: object) -> str:
-    """A value as the text a form would post: typed values are accepted too, and a list is comma-joined."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, Sequence):
-        return ",".join(str(part) for part in cast(Sequence[object], value))
-    return str(value)
+# -- Shapes --------------------------------------------------------------------------------------------
+
+
+def shape_key(shape: Shape) -> str:
+    """The **Shape** as a form row posts it back, so an edit or a removal names the one it means: its item
+    of the stored list. A value, so a **Shape** changed in another tab no longer matches."""
+    return json.dumps(_shape_item(shape), separators=(",", ":"))
+
+
+def save_shape(
+    write: sqlite3.Connection, original: str, *, ratios: str, min_width: int | str, min_height: int | str
+) -> Settings | SettingsRefused:
+    """Add a **Shape** last, or, when `original` names a listed one, put it in that one's place; list order
+    is the order a size satisfying two counts for. The caller prunes the **Pool** to what this returns.
+
+    Refused when the values are not a **Shape**, when `original` names none listed, and when the result is
+    listed already.
+    """
+    shape = validated_shape(ratios, min_width=min_width, min_height=min_height)
+    if isinstance(shape, SettingsRefused.Reason):
+        return _shape_refused(shape)
+    listed = get(write).shapes
+    if not original.strip():
+        changed = (*listed, shape)
+    else:
+        replaced = _listed_original(original, listed)
+        if replaced is None:
+            return _shape_refused(SettingsRefused.Reason.SHAPE_UNKNOWN)
+        changed = tuple(shape if each == replaced else each for each in listed)
+    if shape in listed and changed != listed:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_DUPLICATE)
+    return update(write, shapes=changed)
+
+
+def remove_shape(write: sqlite3.Connection, original: str) -> Settings | SettingsRefused:
+    """Remove the **Shape** `original` names, or say why it stays: not listed, or the last one. The caller
+    prunes the **Pool** to what this returns."""
+    listed = get(write).shapes
+    removed = _listed_original(original, listed)
+    if removed is None:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_UNKNOWN)
+    if len(listed) == 1:
+        return _shape_refused(SettingsRefused.Reason.SHAPE_LAST)
+    return update(write, shapes=tuple(shape for shape in listed if shape != removed))
+
+
+SHAPE_FORM_FIELDS = ("original", "ratios", "min_width", "min_height")
+"""The keys a **Shape** form posts, the add row and every edit row alike: `save_shape`'s parameters. The add
+row posts `original` empty."""
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeFormRow:
+    """One row of the **Shapes** form: the text each input shows, by `SHAPE_FORM_FIELDS` key, and whether the
+    row may be removed. The add row never may."""
+
+    original: str
+    ratios: str
+    min_width: str
+    min_height: str
+    removable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ShapeForm:
+    """The **Shapes** section of the settings page: a row per listed **Shape**, then the add row."""
+
+    rows: tuple[ShapeFormRow, ...]
+    add: ShapeFormRow
+
+
+def shape_form(connection: sqlite3.Connection, posted: Mapping[str, str] | None = None) -> ShapeForm:
+    """What the **Shapes** form shows. `posted` is a refused save put back: on the row whose **Shape** its
+    `original` names, or on the add row if it names none listed."""
+    typed = {key: (posted or {}).get(key, "") for key in SHAPE_FORM_FIELDS}
+    listed = get(connection).shapes
+    removable = len(listed) > 1
+    rows: list[ShapeFormRow] = []
+    for shape in listed:
+        key = shape_key(shape)
+        shown = (
+            typed
+            if posted is not None and typed["original"] == key
+            else {
+                "original": key,
+                "ratios": ", ".join(shape.ratios),
+                "min_width": str(shape.min_width),
+                "min_height": str(shape.min_height),
+            }
+        )
+        rows.append(_shape_form_row(shown, removable=removable))
+    put_back = posted is not None and typed["original"] not in {row.original for row in rows}
+    # An edit of a **Shape** no longer listed comes back as an addition, so saving it again adds it.
+    return ShapeForm(
+        rows=tuple(rows),
+        add=_shape_form_row({**typed, "original": ""} if put_back else dict.fromkeys(typed, "")),
+    )
+
+
+def _shape_form_row(text: Mapping[str, str], *, removable: bool = False) -> ShapeFormRow:
+    return ShapeFormRow(
+        original=text["original"],
+        ratios=text["ratios"],
+        min_width=text["min_width"],
+        min_height=text["min_height"],
+        removable=removable,
+    )
+
+
+def _listed_original(original: str, listed: Sequence[Shape]) -> Shape | None:
+    """The listed **Shape** a posted `original` names, or `None`."""
+    try:
+        shape = _listed_shape(json.loads(original))
+    except ValueError:
+        return None
+    return shape if shape in listed else None
+
+
+def _shape_refused(reason: SettingsRefused.Reason) -> SettingsRefused:
+    return SettingsRefused(reason=reason, field=Settings.shapes.key)
 
 
 # -- Mixes ---------------------------------------------------------------------------------------------

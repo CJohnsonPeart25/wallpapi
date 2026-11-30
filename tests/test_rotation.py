@@ -1,0 +1,244 @@
+"""The rotation, driven through its seam: a real database, the fake **Desktop**, a clock moved by hand.
+
+Each **Display** walks its **ring** of available **Favourites** by date added, and every **Display**
+due at a **tick** changes on it. Everything is checked through what the fake **Desktop** was asked to show.
+On a rig, not the harness (invariant 14): the **Library** over the same in-memory database records each
+**Favourite**'s file, and since the fake writer writes nothing, a test puts the file on the disk itself.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import LibraryRig, library_rig
+from tests.fakes import FakeDesktop, FakeLibraryWriter, catalogue_of
+from wallpapi import rotation, settings, storage
+from wallpapi.desktop import Display
+from wallpapi.model import Verdict
+
+LEFT = Display(r"\\?\DISPLAY#LEFT", x=-1920, y=0, width=1920, height=1080)
+RIGHT = Display(r"\\?\DISPLAY#RIGHT", x=0, y=0, width=1920, height=1080)
+
+INTERVAL = 30
+"""Seconds: one of the listed intervals, so a test can step whole intervals by hand."""
+
+
+@dataclass
+class RotationRig:
+    """The rotation over a `LibraryRig`'s database and clock, showing on a fake **Desktop**."""
+
+    library: LibraryRig
+    writer: FakeLibraryWriter
+    desktop: FakeDesktop = field(default_factory=lambda: FakeDesktop(LEFT, RIGHT))
+
+    def __post_init__(self) -> None:
+        self.rotation = rotation.Rotation(self.desktop, self.library.clock)
+        self.save(library_path=str(self.library.library_path), rotation_interval=str(INTERVAL))
+
+    def save(self, **fields: str) -> None:
+        with storage.write(self.library.connection) as write:
+            assert isinstance(settings.update(write, **fields), settings.Settings)
+
+    def judge(self, verdict: Verdict, wallpaper_id: str) -> None:
+        """A **Verdict** from **History**, then the **Library** reconciled, as the workflow does."""
+        self.library.decide(verdict, wallpaper_id)
+        self.library.reconcile()
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Iterator[RotationRig]:
+    writer = FakeLibraryWriter()
+    with library_rig(tmp_path, writer, catalogue_of(6)) as made:
+        yield RotationRig(made, writer)
+
+
+def _favourite(rig: RotationRig, *wallpaper_ids: str, on_disk: bool = True) -> None:
+    """Make each a **Favourite** from **History**, a second apart, so their date added follows the order
+    given; put each recorded file on the disk unless told not to."""
+    for wallpaper_id in wallpaper_ids:
+        rig.judge(Verdict.FAVOURITE, wallpaper_id)
+        rig.library.clock.advance(1)
+    if on_disk:
+        for written in rig.writer.written:
+            if written.wallpaper_id in wallpaper_ids:
+                written.destination.parent.mkdir(parents=True, exist_ok=True)
+                written.destination.write_bytes(b"jpeg")
+
+
+def _tick(rig: RotationRig) -> None:
+    rig.rotation.tick(rig.library.connection)
+
+
+def _shown(rig: RotationRig, display: Display) -> list[str]:
+    """The **Wallpapers** shown on one **Display**, by id, in order."""
+    return [name.split(".")[0] for name in rig.desktop.shown_on(display.id)]
+
+
+def _next_interval(rig: RotationRig) -> None:
+    rig.library.clock.advance(INTERVAL)
+    _tick(rig)
+
+
+def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
+    rig: RotationRig,
+) -> None:
+    # Added in an order that is not their id order.
+    _favourite(rig, "wp0003", "wp0001", "wp0002")
+
+    _tick(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0003", "wp0001", "wp0002", "wp0003"]
+
+
+def test_displays_due_on_one_tick_change_together_and_not_before(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+
+    rig.library.clock.advance(INTERVAL - 1)
+    _tick(rig)
+    assert len(rig.desktop.shown) == 2, "nothing is due a second early"
+
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert rig.desktop.shown[2:] == [
+        (LEFT.id, rig.desktop.shown[2][1]),
+        (RIGHT.id, rig.desktop.shown[3][1]),
+    ]
+    assert _shown(rig, LEFT)[-1] == _shown(rig, RIGHT)[-1] == "wp0002"
+
+
+def test_a_late_tick_keeps_the_schedule_on_whole_intervals(rig: RotationRig) -> None:
+    """The next change is one interval on from when it was due, not from when the **tick** ran, so a slow
+    tick never pushes a **Display** out of step with the others."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    rig.library.clock.advance(INTERVAL + 13)
+    _tick(rig)
+    rig.library.clock.advance(INTERVAL - 13)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_nothing_is_shown_until_a_favourite_is_available_and_then_at_once(rig: RotationRig) -> None:
+    """A new user's desktop stays exactly as it was; their first **Favourite** with a file on disk shows on
+    the next **tick**, not an interval later."""
+    _tick(rig)
+    _favourite(rig, "wp0001", on_disk=False)
+    _tick(rig)
+    assert rig.desktop.shown == []
+
+    _favourite(rig, "wp0002")
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0002"]
+
+
+def test_a_favourite_whose_file_is_missing_is_passed_over(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _favourite(rig, "wp0002", on_disk=False)
+    _favourite(rig, "wp0003")
+
+    _tick(rig)
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0003", "wp0001"]
+
+
+def test_a_new_favourite_joins_the_ring_where_its_date_added_puts_it(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+    _next_interval(rig)
+
+    _favourite(rig, "wp0003")
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_a_favourite_overturned_in_history_leaves_the_ring_and_the_walk_carries_on_from_it(
+    rig: RotationRig,
+) -> None:
+    """Not back to the oldest: on from where the picture shown sat, though it is no longer in the ring."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _next_interval(rig)
+
+    rig.judge(Verdict.BAN, "wp0002")
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003", "wp0001"]
+
+
+def test_a_display_with_nothing_left_keeps_what_it_shows(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+
+    rig.judge(Verdict.LIKE, "wp0001")
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001"]
+
+
+def test_a_ring_of_one_comes_round_to_the_same_picture(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0001"]
+
+
+def test_rotation_off_touches_no_display(rig: RotationRig) -> None:
+    rig.save(rotation="off")
+    _favourite(rig, "wp0001")
+
+    _tick(rig)
+
+    assert rig.desktop.shown == []
+
+
+def test_a_display_attached_later_is_shown_a_picture_on_the_next_tick(rig: RotationRig) -> None:
+    rig.desktop.attached.remove(RIGHT)
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+
+    rig.desktop.attached.append(RIGHT)
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_display_the_desktop_refuses_is_tried_again_from_where_it_was(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    rig.desktop.failing.add(RIGHT.id)
+    _tick(rig)
+
+    rig.desktop.failing.clear()
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001"]
+    assert _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_loop_told_to_stop_before_its_first_tick_shows_nothing(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    stop = threading.Event()
+    stop.set()
+
+    rotation.rotation_loop(rig.rotation, lambda: rig.library.connection, stop)
+
+    assert rig.desktop.shown == []

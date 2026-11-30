@@ -16,7 +16,7 @@ from collections.abc import Iterator, Mapping
 
 import pytest
 
-from tests.conftest import FIXED_NOW, LineupRig, decided_wallpapers, lineup_rig
+from tests.conftest import FIXED_NOW, LineupRig, decided_wallpapers, favourite_ids, lineup_rig
 from tests.fakes import catalogue_of, wallpaper
 from wallpapi import evidence_log, lineup, pool, settings, storage
 from wallpapi.batches import Batch, Submitted
@@ -152,7 +152,7 @@ def test_a_visit_drops_the_stars_of_the_lineup_it_replaces_and_records_none(rig:
     assert second.starred == frozenset()
     assert rig.starred_rows() == 0
     assert rig.logged() == []
-    assert evidence_log.favourites(rig.connection) == []
+    assert favourite_ids(rig.connection) == []
     assert pool.members(rig.connection) == members
 
 
@@ -479,7 +479,7 @@ def test_star_then_pick_records_one_judgement_with_the_favourite_and_the_pick(
         shown, {starred: PickTile(favourite=True), winner: PickTile(picked=True, favourite=winner == starred)}
     )
     assert judgement.response == PickResponse()
-    assert evidence_log.favourites(rig.connection) == [starred]
+    assert favourite_ids(rig.connection) == [starred]
     assert evidence_log.resolve(rig.connection, [starred])[starred].verdict is Verdict.FAVOURITE
 
 
@@ -496,7 +496,7 @@ def test_none_of_these_with_a_starred_tile_still_records_the_favourite(rig: Line
     (judgement,) = rig.logged()
     assert judgement.shown == _shown(shown, dict.fromkeys((first, third), PickTile(favourite=True)))
     assert judgement.response == PickResponse(none_of_these=True)
-    assert evidence_log.favourites(rig.connection) == sorted([first, third])
+    assert favourite_ids(rig.connection) == sorted([first, third])
 
 
 def test_only_the_starred_item_leaves_the_pool(rig: LineupRig) -> None:
@@ -714,7 +714,7 @@ def test_star_then_order_records_the_favourite_on_its_tile_and_only_it_leaves_th
     assert ordered == Ordered(lineup_id=shown.id, ranked=(b,), starred=(b, d)), "starred in on-screen order"
     (judgement,) = rig.logged()
     assert judgement.shown == _ranks(shown, b, starred=(b, d))
-    assert evidence_log.favourites(rig.connection) == sorted([b, d])
+    assert favourite_ids(rig.connection) == sorted([b, d])
     assert pool.members(rig.connection) == [w for w in members if w.id not in {b, d}]
     assert {a, c} <= {w.id for w in pool.members(rig.connection)}
 
@@ -960,7 +960,7 @@ def test_a_winner_starred_on_the_screen_it_won_is_a_favourite_and_its_streak_end
     assert answered.starred == (champion,)
     assert (third.champion, third.streak) == (None, 0)
     assert champion not in ids(third)
-    assert evidence_log.favourites(rig.connection) == [champion]
+    assert favourite_ids(rig.connection) == [champion]
     _, won = rig.logged()
     assert won.shown == _contested(second, champion, starred=(champion,))
 

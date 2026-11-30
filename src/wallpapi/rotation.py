@@ -1,0 +1,186 @@
+"""The rotation: every **Display** walks its **ring** of available **Favourites**, on one shared **tick**.
+
+The rotation loop calls `Rotation.tick` about once a second. A **Display** is due when it is new, shows
+nothing yet, or its next change has come; every **Display** due at a **tick** changes on it, together, and
+its next change is set whole intervals on from when it was due, so a late **tick** never puts it out of step.
+A **tick** with nothing due asks the **Desktop** for its **Displays** and reads two small tables, and writes
+nothing.
+
+The ring is never stored: it is rebuilt from the **Favourites** whenever a **Display** changes, so one added
+or overturned joins or leaves it at once. The `displays` row keeps the picture shown and its date added when
+it was shown, so a picture that has left the ring is put back in at its old place for the walk, and the walk
+carries on from where it sat. A **Favourite** is available when its recorded **Library** file is on the
+disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
+One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
+
+Every **Display** uses the one set of rotation settings and walks date added; it records nothing in the
+**Evidence log**. Only this module reads or writes `displays`, in a short write of its own (ADR 0033).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import sqlite3
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from wallpapi import library, settings, storage
+from wallpapi.desktop import Desktop, DesktopError, Display
+from wallpapi.library import FavouriteFile
+from wallpapi.taste.clock import Clock, iso_utc
+from wallpapi.taste.ring import Added, date_added, onward
+
+THREAD_NAME = "wallpapi-rotation"
+
+TICK_SECONDS = 1.0
+"""How often the loop wakes. The shortest interval is ten seconds, so a change is at most this late."""
+
+JOIN_TIMEOUT = 5.0
+"""Seconds. A **tick** makes no network call, only a few **Desktop** calls, so shutdown waits one tick at
+most (invariant 12)."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Held:
+    """A **Display**'s row: what it shows, with that picture's date added when it was shown, and when its next
+    change is due."""
+
+    current: Added | None
+    next_change_at: dt.datetime | None
+
+    def due(self, now: dt.datetime) -> bool:
+        if self.current is None:
+            return True
+        return self.next_change_at is not None and self.next_change_at <= now
+
+
+_NEW = _Held(current=None, next_change_at=None)
+
+
+class Rotation:
+    """Shows each due **Display** its next available **Favourite**, through the **Desktop**."""
+
+    def __init__(self, desktop: Desktop, clock: Clock) -> None:
+        self._desktop = desktop
+        self._clock = clock
+
+    def tick(self, connection: sqlite3.Connection) -> None:
+        """Change every **Display** that is due, together. Never raises for a **Desktop** refusal: that
+        **Display** keeps its row as it was and is tried again on the next **tick**."""
+        now = self._clock.now()
+        with storage.read(connection):
+            chosen = settings.get(connection)
+            if not chosen.rotation:
+                return
+            held = _held(connection)
+        try:
+            attached = self._desktop.displays()
+        except DesktopError:
+            return
+        due = [display for display in attached if held.get(display.id, _NEW).due(now)]
+        if not due:
+            return
+        favourites = library.favourite_files(connection, chosen.library_path)
+        interval = dt.timedelta(seconds=chosen.rotation_interval)
+        changed: dict[str, _Held] = {}
+        for display in due:
+            was = held.get(display.id, _NEW)
+            picked = _next_available(favourites, was.current)
+            if picked is None:
+                # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
+                # never showed anything stays due, so a first **Favourite** shows at once.
+                if was.current is not None:
+                    changed[display.id] = _Held(was.current, _following(was, now, interval))
+                continue
+            assert picked.path is not None
+            try:
+                self._desktop.show(display.id, picked.path)
+            except DesktopError:
+                continue
+            shown = Added(picked.wallpaper_id, picked.added_at)
+            changed[display.id] = _Held(shown, _following(was, now, interval))
+        with storage.write(connection) as write:
+            _record(write, attached, changed, now)
+
+
+def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
+    return {
+        str(row["id"]): _Held(
+            current=None
+            if row["current_wallpaper_id"] is None
+            else Added(str(row["current_wallpaper_id"]), _moment(row["current_added_at"])),
+            next_change_at=None if row["next_change_at"] is None else _moment(row["next_change_at"]),
+        )
+        for row in connection.execute(
+            "SELECT id, current_wallpaper_id, current_added_at, next_change_at FROM displays"
+        )
+    }
+
+
+def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) -> FavouriteFile | None:
+    """The first available **Favourite** one way round the date added ring from `current`, which is put back
+    in at its own date added if it has left the ring. A file is looked for only as the walk reaches it."""
+    by_id = {each.wallpaper_id: each for each in favourites}
+    members = [Added(each.wallpaper_id, each.added_at) for each in favourites]
+    if current is not None and current.item not in by_id:
+        members.append(current)
+    for item in onward(date_added(members), None if current is None else current.item):
+        candidate = by_id.get(item)
+        if candidate is not None and candidate.path is not None and library.on_disk(candidate.path):
+            return candidate
+    return None
+
+
+def _following(was: _Held, now: dt.datetime, interval: dt.timedelta) -> dt.datetime:
+    """The first moment after `now` that is whole intervals on from when this change was due; one interval
+    from now for a **Display** with no schedule yet."""
+    if was.next_change_at is None:
+        return now + interval
+    late = now - was.next_change_at
+    return was.next_change_at + interval * (late // interval + 1)
+
+
+def _record(
+    write: sqlite3.Connection, attached: Sequence[Display], changed: dict[str, _Held], now: dt.datetime
+) -> None:
+    """Every attached **Display**'s position, size and last seen, and each changed one's picture and next
+    change, in the one write."""
+    seen = iso_utc(now)
+    write.executemany(
+        _UPSERT_DISPLAY,
+        [(each.id, each.x, each.y, each.width, each.height, seen) for each in attached],
+    )
+    write.executemany(
+        "UPDATE displays SET current_wallpaper_id = ?, current_added_at = ?, next_change_at = ? WHERE id = ?",
+        [
+            (
+                None if row.current is None else row.current.item,
+                None if row.current is None else iso_utc(row.current.added_at),
+                None if row.next_change_at is None else iso_utc(row.next_change_at),
+                display_id,
+            )
+            for display_id, row in changed.items()
+        ],
+    )
+
+
+_UPSERT_DISPLAY = """
+INSERT INTO displays (id, x, y, width, height, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET
+    x = excluded.x, y = excluded.y, width = excluded.width, height = excluded.height,
+    last_seen_at = excluded.last_seen_at
+"""
+
+
+def _moment(stored: object) -> dt.datetime:
+    return dt.datetime.fromisoformat(str(stored))
+
+
+def rotation_loop(
+    rotation: Rotation, connect: Callable[[], sqlite3.Connection], stop_event: threading.Event
+) -> None:
+    """Wait one **tick**, then change whatever is due, until stopped (invariant 12). `connect` gives this
+    thread its own connection. Stopping changes nothing: the last wallpapers stay where they are."""
+    while not stop_event.wait(TICK_SECONDS):
+        rotation.tick(connect())

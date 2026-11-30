@@ -417,21 +417,46 @@ def test_the_switcher_offers_every_mix_with_its_percentages_and_marks_the_active
     assert 'data-mix-active="explore"' in page
 
 
-def test_the_settings_templates_spell_no_setting_and_no_mix_field() -> None:
-    """Adding a setting or a **Mix** field is a change to `settings.py` alone. A setting's key is a word of
-    its own; a **Mix** field is an ordinary word too ("name" is also an attribute), so for those only a
-    quoted literal, an attribute lookup or a word inside a tag counts. Comments are prose, and so is the
-    **Mixes** intro, which names the zones."""
+def test_the_settings_page_has_a_row_per_shape_ruled_apart_and_a_remove_button_only_when_there_are_two(
+    db_path: Path,
+) -> None:
+    """Each **Shape** is a form of its own, a rule between one and the next and none before the add row, and
+    the last one offers no removal, which would be refused."""
+    harness = make_harness(db_path)
+
+    with serving(harness) as client:
+        alone = client.get("/settings").text
+        workflows.save_shape(harness.modules, "", ratios="9x16", min_width=1440, min_height=2560)
+        two = client.get("/settings").text
+
+    assert re.findall(r'data-shape-row="(\d+)"', alone) == ["1"]
+    assert "data-shape-remove" not in alone
+    assert re.findall(r'data-shape-row="(\d+)"', two) == ["1", "2"]
+    assert re.findall(r'data-shape-remove="(\d+)"', two) == ["1", "2"]
+    assert two.count("data-shape-new") == 1
+    for page, rows in ((alone, 1), (two, 2)):
+        shape_rows = page[page.index("<h2>Shapes</h2>") : page.index("data-shape-new")]
+        assert shape_rows.count("<hr") == rows - 1
+    assert "<hr" in two[two.index('data-shape-row="1"') : two.index('data-shape-row="2"')]
+
+
+def test_the_settings_templates_spell_no_setting_and_no_mix_or_shape_field() -> None:
+    """Adding a setting, a **Mix** field or a **Shape** field is a change to `settings.py` alone. A setting's
+    key is a word of its own; a form field is an ordinary word too ("name" is also an attribute), so for
+    those only a quoted literal, an attribute lookup or a word inside a tag counts. Comments are prose, and
+    so is the **Mixes** intro, which names the zones. An included template's file name and a form's route
+    are names of their own, not the setting's."""
     tags = re.compile(r"{{.*?}}|{%.*?%}", re.S)
-    for template in ("settings.html", "settings_field.html"):
+    for template in ("settings.html", "settings_field.html", "shapes.html"):
         source = re.sub(r"{#.*?#}", "", (TEMPLATES_DIR / template).read_text(encoding="utf-8"), flags=re.S)
+        source = re.sub(r"{%\s*include\s+\"[\w.]+\"\s*%}|\b(?:form)?action=\"[\w/]+\"", "", source)
         in_tags = " ".join(tags.findall(source))
         for key in (field.key for field in settings.FIELDS):
             assert not re.search(rf"\b{key}\b", source), f"{template} spells the setting {key}"
-        for key in settings.MIX_FORM_FIELDS:
+        for key in (*settings.MIX_FORM_FIELDS, *settings.SHAPE_FORM_FIELDS):
             spelled = rf"[\"']{key}[\"']|\.{key}\b"
-            assert not re.search(spelled, source), f"{template} spells the Mix field {key}"
-            assert not re.search(rf"\b{key}\b", in_tags), f"{template} spells the Mix field {key} in a tag"
+            assert not re.search(spelled, source), f"{template} spells the form field {key}"
+            assert not re.search(rf"\b{key}\b", in_tags), f"{template} spells the form field {key} in a tag"
 
 
 def test_a_setting_declared_in_a_new_section_shows_on_the_page_with_no_template_edit(
@@ -467,6 +492,23 @@ def test_a_setting_declared_in_a_new_section_shows_on_the_page_with_no_template_
     assert "<small>From 2 up.</small>" in article
 
 
+def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_path: Path) -> None:
+    """A `<select>`, so every option posts and turning a setting off is posting `off`, not leaving a box
+    unposted."""
+    harness = make_harness(db_path)
+    with harness.write() as write:
+        settings.update(write, rotation="off")
+
+    with serving(harness) as client:
+        page = client.get("/settings").text
+
+    select = page.split('<select id="rotation" name="rotation">', 1)[1].split("</select>", 1)[0]
+    assert re.findall(r'<option value="(\w+)"( selected)?>(\w+)</option>', select) == [
+        ("on", "", "On"),
+        ("off", " selected", "Off"),
+    ]
+
+
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     db_path: Path, tmp_path: Path
 ) -> None:
@@ -480,10 +522,10 @@ def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     with serving(harness) as client:
         page = client.get("/settings").text
 
-    for field, value in (("batch_size", "12"), ("min_width", "2560"), ("allowed_ratios", "16x9,16x10,21x9")):
+    for field, value in (("batch_size", "12"), ("min_favourites", "10")):
         assert f'name="{field}"' in page
         assert f'value="{value}"' in page
-    for field in ("min_height", "min_favourites", "pool_target_size"):
+    for field in ("lineup_size", "pool_target_size"):
         assert f'name="{field}"' in page
     budget = ('name="api_calls_per_minute"', 'min="1"', 'max="45"', 'step="1"', 'value="35"')
     assert re.search(r"\s+".join(budget), page), "the API budget renders from its descriptor"

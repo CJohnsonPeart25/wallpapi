@@ -1,4 +1,6 @@
 # Every automatic check in Done, on every PR and on main, through the same lefthook config as the git hooks.
+# Linux and Windows both run it, so a Windows-only break shows on the PR. The Windows job has no real monitor,
+# so the Desktop contract test stays off there: WALLPAPI_DESKTOP_CONTRACT is left unset.
 name: check
 
 on:
@@ -8,7 +10,20 @@ on:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    strategy:
+      # A failure on one OS leaves the other running, so the PR shows both results.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # CI prints each check's own output, so the pytest summary line and its skip count are in the log; the
+      # local hooks stay terse (lefthook.yml). -r replaces pytest's default report characters rather than
+      # adding to them, so -rfEs keeps the default f and E (each failed and errored test) and adds s, which
+      # names each skipped test and why, to tell the platform skips in docs/agents/environment.md from a
+      # fault.
+      LEFTHOOK_OUTPUT: failure,summary,execution_out
+      PYTEST_ADDOPTS: -rfEs
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 
 from wallpapi import evidence_log, settings, storage, workflows
 from wallpapi.compose import Modules, compose
+from wallpapi.desktop import platform_desktop
 from wallpapi.library import DownloadingLibraryWriter
 from wallpapi.similarity import DownloadedModel, EmbeddingCache, Embeddings, OnnxClipEmbedder
 from wallpapi.taste import evaluation
@@ -81,6 +82,7 @@ def build_modules(home: Path | None = None) -> Modules:
         refill_random_source=SeededRandom(seed + 1),
         lineup_random_source=SeededRandom(seed + 2),
         clock=SystemClock(),
+        desktop=platform_desktop(),
     )
 
 

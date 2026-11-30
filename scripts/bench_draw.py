@@ -78,6 +78,7 @@ from wallpapi.taste.order import ORDER_V1, OrderTile
 from wallpapi.taste.pick import PICK_V1, PickResponse, PickTile
 from wallpapi.taste.ranking import rank
 from wallpapi.taste.rng import SeededRandom
+from wallpapi.taste.shape import Shape
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V1, GridResponse, TileResponse
 from wallpapi.thumbnails import Thumbnails
 from wallpapi.wallhaven import SearchPage
@@ -349,7 +350,11 @@ def build(out: Path, seed: int, size: int) -> dict[str, int]:
     # Every Wallpaper arrives in the Pool, as the refill admits it, and leaves it once decided (ADR 0016).
     # Filters that pass everything, so none is dropped for its random favourites count.
     admitting = settings.Settings(
-        {**vars(settings.get(connection)), "min_width": 0, "min_height": 0, "min_favourites": 0}
+        {
+            **vars(settings.get(connection)),
+            "shapes": (Shape(ratios=settings.DEFAULT_ALLOWED_RATIOS, min_width=0, min_height=0),),
+            "min_favourites": 0,
+        }
     )
     member_ids = {w.id for w in members}
     with storage.write(connection) as write:

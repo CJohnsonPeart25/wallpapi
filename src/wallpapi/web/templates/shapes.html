@@ -1,0 +1,57 @@
+{#
+  The Shapes section of the settings page: one row per Shape, then an add row.
+
+  Outside the settings form, because every row posts the same four fields under the same names. Plain form
+  posts, not htmx, like the Mixes: a Shape edit prunes the pool, which changes the pool reset section's
+  count, so the whole page comes back rather than a fragment that would leave that count stale.
+
+  Each row is its own <form>, laid out as a Pico grid so it stacks on a narrow screen rather than
+  overflowing as a table would. A rule between rows shows where one ends once they stack. A row posts its
+  Shape back as a hidden original, so an edit replaces the one it was typed over, and the add row posts that
+  field empty. No remove control on the last Shape, which the settings module refuses anyway.
+
+  The fields are the settings module's `SHAPE_FORM_FIELDS`, which `save_shape` takes in that order, so the
+  page spells none of them.
+#}
+{% set original_field, ratio_field, width_field, height_field = shape_fields %}
+{% macro shape_inputs(row) %}
+  <input type="hidden" name="{{ original_field }}" value="{{ row[original_field] }}" />
+  <label>
+    Ratios
+    <input type="text" name="{{ ratio_field }}" value="{{ row[ratio_field] }}" placeholder="16x9, 21x9" />
+  </label>
+  <label>
+    Minimum width
+    <input type="number" name="{{ width_field }}" value="{{ row[width_field] }}"
+      min="0" max="{{ max_shape_pixels }}" step="1" />
+  </label>
+  <label>
+    Minimum height
+    <input type="number" name="{{ height_field }}" value="{{ row[height_field] }}"
+      min="0" max="{{ max_shape_pixels }}" step="1" />
+  </label>
+{% endmacro %}
+<article>
+  <h2>Shapes</h2>
+  <p><small>Each shape is Wallhaven's ratios, separated by commas, and a minimum width and height in pixels
+    (0 for none). A wallpaper fitting any one shape may join the pool, and the pool target is shared evenly
+    between every shape listed, each searched for in turn. Changing or removing a shape drops undecided pool
+    wallpapers that no longer fit any.</small></p>
+  {% for row in shape_rows %}
+    {% if not loop.first %}<hr />{% endif %}
+    <form method="post" action="/settings/shapes" class="grid" data-shape-row="{{ loop.index }}">
+      {{ shape_inputs(row) }}
+      <div>
+        <button type="submit" class="outline secondary">Save shape</button>
+        {% if row.removable %}
+          <button type="submit" class="outline secondary" formaction="/settings/shapes/delete"
+            data-shape-remove="{{ loop.index }}">Remove shape</button>
+        {% endif %}
+      </div>
+    </form>
+  {% endfor %}
+  <form method="post" action="/settings/shapes" class="grid" data-shape-new>
+    {{ shape_inputs(new_shape) }}
+    <div><button type="submit" class="outline secondary">Add shape</button></div>
+  </form>
+</article>

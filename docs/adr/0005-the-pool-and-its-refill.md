@@ -14,7 +14,10 @@ folded in. `status` also carries the **Pool**'s breakdown by `source` (`pool.bre
 table rather than kept in memory, so the page can say how much of the **Pool** the like: search brought in.
 The like: rotation is superseded by ADR 0022: **Likes** are subjects too, and turns go by groups of similar
 subjects rather than one **Favourite** at a time. The full 45-a-minute pace is superseded by ADR 0020: the
-refill spends the **API budget**, a setting, and holds back on Wallhaven's own remaining count.
+refill spends the **API budget**, a setting, and holds back on Wallhaven's own remaining count. Amended by
+ADR 0032: the **Filters**' minimum resolution and allowed ratios are a list of **Shapes**, the target is
+split across them, each has its own random walk, and an empty page spends its **Shape** rather than
+starting a fresh seed.
 
 ## Context
 

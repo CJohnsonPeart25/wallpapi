@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from wallpapi import pool, similarity, storage, thumbnails
+from wallpapi import pool, rotation, similarity, storage, thumbnails
 from wallpapi.background import BackgroundLoop
 from wallpapi.batches import Batches
+from wallpapi.desktop import Desktop
 from wallpapi.library import Library, LibraryWriter
 from wallpapi.lineup import Lineups
 from wallpapi.similarity import Embeddings
@@ -35,6 +36,7 @@ class Modules:
     library: Library
     thumbnails: thumbnails.Thumbnails
     similarity: Embeddings
+    rotation: rotation.Rotation
 
 
 def compose(
@@ -48,6 +50,7 @@ def compose(
     refill_random_source: SeededRandom,
     lineup_random_source: SeededRandom,
     clock: Clock,
+    desktop: Desktop,
 ) -> Modules:
     """Open and migrate the database, then build each module with its collaborators. The **Batch** draw,
     the **Line-up** draw and the Refill get separate random sources, so neither a refill step nor a
@@ -67,12 +70,13 @@ def compose(
         library=Library(library_writer, clock),
         thumbnails=thumbnails.Thumbnails(thumbnail_dir, wallhaven, clock),
         similarity=similarity,
+        rotation=rotation.Rotation(desktop, clock),
     )
 
 
 def background_loops(modules: Modules) -> tuple[BackgroundLoop, ...]:
-    """The refill, the **Similarity provider**'s upkeep and the thumbnail downloader, in the order the
-    lifespan starts them; it stops them in reverse.
+    """The refill, the **Similarity provider**'s upkeep, the thumbnail downloader and the rotation, in the
+    order the lifespan starts them; it stops them in reverse.
     """
     return (
         BackgroundLoop(
@@ -87,5 +91,10 @@ def background_loops(modules: Modules) -> tuple[BackgroundLoop, ...]:
             partial(thumbnails.download_loop, modules.thumbnails, modules.connect),
             name=thumbnails.THREAD_NAME,
             join_timeout=thumbnails.JOIN_TIMEOUT,
+        ),
+        BackgroundLoop(
+            partial(rotation.rotation_loop, modules.rotation, modules.connect),
+            name=rotation.THREAD_NAME,
+            join_timeout=rotation.JOIN_TIMEOUT,
         ),
     )

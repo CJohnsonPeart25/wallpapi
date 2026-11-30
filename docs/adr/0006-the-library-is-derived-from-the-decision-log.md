@@ -6,7 +6,9 @@ Date: 2026-09-27
 
 Accepted. Amended (#66): reconciliation, the **Favourite** download and the guard are the `library` module
 (`Library.reconcile`, `Library.download_favourites`, `library.confined_to_library`), no longer the Core
-service's.
+service's. Amended by ADR 0033: the rotation asks whether a recorded, confined **Library** file is there and
+hands its path to the **Desktop**, so the **Library** is no longer write-only; deciding what to write or
+delete still reads nothing but the log.
 
 ## Context
 

@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import FIXED_NOW, Harness, LibraryRig, library_rig, live, make_harness
+from tests.conftest import FIXED_NOW, Harness, LibraryRig, favourite_ids, library_rig, live, make_harness
 from tests.fakes import FakeLibraryWriter, catalogue_of, wallpaper
-from wallpapi import evidence_log, lineup, settings, workflows
+from wallpapi import evidence_log, library, lineup, settings, workflows
 from wallpapi.batches import Batch
 from wallpapi.evidence_log import HistoryEntry
 from wallpapi.library import Library
@@ -264,6 +264,54 @@ def test_past_the_parameter_limit_favourites_download_in_id_order_and_reconcilin
     assert (reconciled.written, reconciled.failed) == ((), ())
 
 
+# -- what the rotation reads -----------------------------------------------------------------------------
+
+
+def test_each_favourite_comes_with_its_date_added_and_its_recorded_file(rig: LibraryRig) -> None:
+    rig.decide(Verdict.FAVOURITE, TWO)
+    rig.clock.advance(60)
+    rig.decide(Verdict.FAVOURITE, ONE)
+    rig.decide(Verdict.LIKE, THREE)
+    rig.reconcile()
+
+    files = library.favourite_files(rig.connection, rig.library_path)
+
+    added = {each.wallpaper_id: each.decided_at for each in evidence_log.favourites(rig.connection)}
+    assert [(each.wallpaper_id, each.added_at, each.path) for each in files] == [
+        (ONE, added[ONE], (rig.library_path / f"{ONE}.jpg").resolve()),
+        (TWO, added[TWO], (rig.library_path / f"{TWO}.jpg").resolve()),
+    ]
+    assert added[TWO] < added[ONE]
+
+
+def test_a_favourite_with_no_recorded_file_has_no_path(rig: LibraryRig) -> None:
+    rig.decide(Verdict.FAVOURITE, ONE)
+
+    (only,) = library.favourite_files(rig.connection, rig.library_path)
+
+    assert only.path is None
+
+
+def test_a_recorded_file_outside_todays_library_path_has_no_path(rig: LibraryRig, tmp_path: Path) -> None:
+    """The guard first, as for the **Favourite** download: no path outside the **Library** is ever stat-ed."""
+    rig.decide(Verdict.FAVOURITE, ONE)
+    rig.reconcile()
+
+    (only,) = library.favourite_files(rig.connection, tmp_path / "Moved")
+
+    assert only.path is None
+
+
+def test_only_a_regular_file_is_on_disk(tmp_path: Path) -> None:
+    held = tmp_path / "held.jpg"
+    held.write_bytes(b"jpeg")
+    (tmp_path / "folder.jpg").mkdir()
+
+    assert library.on_disk(held)
+    assert not library.on_disk(tmp_path / "gone.jpg")
+    assert not library.on_disk(tmp_path / "folder.jpg")
+
+
 # -- the workflows call it after the Decision log commits ----------------------------------------------
 
 
@@ -287,7 +335,7 @@ def test_a_submitted_favourite_is_written_after_the_evidence_log_commits(
     workflows.submit(harness.modules, batch.id)
 
     assert [w.wallpaper_id for w in harness.library.written] == [written]
-    assert evidence_log.favourites(harness.connect()) == sorted([failing, written])
+    assert favourite_ids(harness.connect()) == sorted([failing, written])
 
     harness.library.fail_for.clear()
 
@@ -355,7 +403,7 @@ def test_a_lineup_answered_with_a_star_reconciles_the_library_after_the_evidence
     )
 
     assert harness.library.written == []
-    assert evidence_log.favourites(harness.connect()) == [failing]
+    assert favourite_ids(harness.connect()) == [failing]
 
     harness.library.fail_for.clear()
     unstarred = live_lineup(harness)
@@ -392,7 +440,7 @@ def test_a_gauntlet_draws_the_next_around_its_winner_then_reconciles_the_library
     second = lineup.live(harness.connect())
     assert second is not None
     assert (second.champion, second.streak, second.wallpapers[1].id) == (b, 1, b)
-    assert evidence_log.favourites(harness.connect()) == [d]
+    assert favourite_ids(harness.connect()) == [d]
     assert harness.library.written == []
 
     harness.library.fail_for.clear()
@@ -430,7 +478,7 @@ def test_an_order_answered_with_a_star_reconciles_the_library_whether_ranking_or
     assert workflows.rank_lineup_tile(harness.modules, first.id, c, ranked=True) == Ordered(
         lineup_id=first.id, ranked=(b, a, c, d), starred=(d,)
     )
-    assert evidence_log.favourites(harness.connect()) == [d]
+    assert favourite_ids(harness.connect()) == [d]
     assert harness.library.written == []
 
     harness.library.fail_for.clear()

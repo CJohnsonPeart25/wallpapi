@@ -17,7 +17,7 @@ from wallpapi import evidence_log, settings
 from wallpapi.taste.judgement import Judgement, Shown, instant
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, LegacyEntry, LegacyTileResponse
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 20
 """The last numbered step. Steps apply by number, in order, so the numbers stay contiguous."""
 
 
@@ -229,6 +229,10 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         (*((statement, ()) for statement in _MIGRATION_17), *seed_settings),
         # 18: the **Evidence log** indexed by recorded time, so neither ordered read of it sorts.
         (*((statement, ()) for statement in _MIGRATION_18), *seed_settings),
+        # 19: the **Filters**' minimum resolution and ratios become the first **Shape** (ADR 0032).
+        (_shapes_from_filters, *seed_settings),
+        # 20: the **Displays** the rotation has seen, and the rotation settings (ADR 0033).
+        ((_CREATE_DISPLAYS, ()), *seed_settings),
     )
 
 
@@ -645,6 +649,26 @@ last) walks it backwards. An index on `(recorded_at, id)` would leave each a sor
 _SEED_SETTING = "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING"
 
 
+_CREATE_DISPLAYS = """
+CREATE TABLE displays (
+    id                   TEXT PRIMARY KEY,
+    x                    INTEGER NOT NULL,
+    y                    INTEGER NOT NULL,
+    width                INTEGER NOT NULL,
+    height               INTEGER NOT NULL,
+    last_seen_at         TEXT NOT NULL,
+    current_wallpaper_id TEXT,
+    current_added_at     TEXT,
+    next_change_at       TEXT
+)
+"""
+"""Migration 20: every **Display** the rotation has seen, kept when it is detached so it comes back as it
+was. The OS's id (a device path on Windows), its last position and pixel size, the picture it shows with
+that picture's date added when it was shown, and when its next change is due. Only `rotation.py` reads or
+writes it. No foreign key on the picture: a **Display** keeps showing what it shows whatever the log says.
+"""
+
+
 _CREATE_POOL = """
 CREATE TABLE pool (
     wallpaper_id TEXT PRIMARY KEY REFERENCES wallpapers (id),
@@ -688,3 +712,38 @@ _POOL_TARGET_SIZE = settings.Settings.pool_target_size.key
 
 _REVISIT_WEIGHT_KEY = "revisit_weight"
 """The `settings` key migration 8 seeded, kept only so migration 10 can delete the row (ADR 0016)."""
+
+
+_MIN_WIDTH_KEY = "min_width"
+_MIN_HEIGHT_KEY = "min_height"
+_ALLOWED_RATIOS_KEY = "allowed_ratios"
+"""The `settings` keys the **Filters** were stored under before **Shapes**, kept only so migration 19 can
+read and delete their rows (ADR 0032)."""
+
+_SHAPES_KEY = settings.Settings.shapes.key
+
+
+def _shapes_from_filters(write: sqlite3.Connection) -> None:
+    """Migration 19's step: a database that stored any of the three old **Filter** rows gets one **Shape**
+    built from them, each part it lacks or refuses taking its old default, in place of whatever `shapes` the
+    earlier steps seeded; then the three rows go. A database that never stored them keeps the seeded default.
+    """
+    old_keys = (_MIN_WIDTH_KEY, _MIN_HEIGHT_KEY, _ALLOWED_RATIOS_KEY)
+    stored = {
+        str(row[0]): str(row[1])
+        for row in write.execute(
+            "SELECT key, value FROM settings WHERE key IN (?, ?, ?)", old_keys
+        ).fetchall()
+    }
+    if not stored:
+        return
+    shape = settings.shape_from_filters(*(stored.get(key) for key in old_keys))
+    write.execute(_UPSERT_SETTING, (_SHAPES_KEY, settings.Settings.shapes.text((shape,))))
+    write.executemany("DELETE FROM settings WHERE key = ?", [(key,) for key in old_keys])
+
+
+_UPSERT_SETTING = """
+INSERT INTO settings (key, value) VALUES (?, ?)
+ON CONFLICT (key) DO UPDATE SET value = excluded.value
+"""
+"""Write a setting whatever it held: migration 19 replaces the default `shapes` the earlier steps seeded."""

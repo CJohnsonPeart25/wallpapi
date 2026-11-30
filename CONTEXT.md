@@ -1,6 +1,6 @@
 # wallpapi
 
-A personal tool for finding wallpapers you actually like. It shows batches and line-ups of Wallhaven images, learns your taste from what you judge, and downloads the ones you love into a folder Windows rotates through. It never touches the desktop itself.
+A personal tool for finding wallpapers you actually like. It shows batches and line-ups of Wallhaven images, learns your taste from what you judge, and downloads the ones you love into a folder, from which it rotates them through every monitor's wallpaper itself.
 
 ## Language
 
@@ -23,11 +23,15 @@ The wallpapers fetched and stored locally that passed the filters, have never be
 _Avoid_: cache, candidates, queue
 
 **Filters**:
-The hard rules a wallpaper must satisfy before it enters the pool: minimum resolution, allowed ratios, SFW only, and minimum Wallhaven favourites. Distinct from scoring — filters exclude outright, scores only rank. Checked locally on the way in, whether or not the search already asked for them.
+The hard rules a wallpaper must satisfy before it enters the pool: fitting any one of the shapes, SFW only, and minimum Wallhaven favourites. Distinct from scoring — filters exclude outright, scores only rank. Checked locally on the way in, whether or not the search already asked for them.
 _Avoid_: criteria, constraints, preferences
 
+**Shape**:
+A kind of wallpaper the pool holds: a set of Wallhaven ratios with a minimum width and height, such as landscape 16x9, 16x10 and 21x9 at 2560x1440, or portrait 9x16 at 1440x2560. The filters list one or more, and a wallpaper fitting two counts for the first listed. Each is searched for in turn and has an even share of the pool target size.
+_Avoid_: format, orientation, resolution, aspect, profile
+
 **Refill**:
-The background work that keeps the pool stocked: Wallhaven searches, filtered, at up to the API budget while the pool is below its target size. A thread, started with the app and stopped with it, and the only thing in wallpapi that searches Wallhaven.
+The background work that keeps the pool stocked: Wallhaven searches, filtered, at up to the API budget while the pool is below its target size, each shape below its share searched for in turn. A thread, started with the app and stopped with it, and the only thing in wallpapi that searches Wallhaven.
 _Avoid_: fetcher, crawler, scraper, sync
 
 **Refill strategy**:
@@ -35,11 +39,11 @@ Which search a refill step makes, and so how a pool member got there: random, or
 _Avoid_: mode, channel, feed, phase
 
 **Lookalike search**:
-A search for the wallpapers Wallhaven considers similar to one favourite or like; turns go by groups of similar subjects, so each taste is asked about in turn however many favourites and likes it holds. The refill strategy that grows the banger zone, as against the random one that stocks the unknown zone. Wallhaven spells it `like:` and its results are few, so a walk through them is capped.
+A search for the wallpapers Wallhaven considers similar to one favourite or like; turns go by groups of similar subjects, so each taste is asked about in turn however many favourites and likes it holds. The refill strategy that grows the banger zone, as against the random one that stocks the unknown zone. Wallhaven spells it `like:` and its results are few, so a walk through them is capped. One search asks for every shape still being searched for at once.
 _Avoid_: similar search, related, recommendations, more like this
 
 **Pool target size**:
-How many wallpapers the refill keeps waiting in the pool. Below it the refill spends its whole budget; at or above it the refill idles. Every submitted batch takes the pool below it again, so the pool is a stream rather than a backlog, and 500 by default is enough to draw from while keeping every whole-pool calculation cheap. Lowering it never trims the pool: one above target drains as batches are submitted, and a pool reset is how to start again at the lower size. A setting.
+How many wallpapers the refill keeps waiting in the pool, shared evenly between the shapes. Below it the refill spends its whole budget on the shapes below their share; at or above it, or when no shape below its share has anything left to find, the refill idles. Every submitted batch takes the pool below it again, so the pool is a stream rather than a backlog, and 500 by default is enough to draw from while keeping every whole-pool calculation cheap. Lowering it never trims the pool: one above target drains as batches are submitted, and a pool reset is how to start again at the lower size. A setting.
 _Avoid_: quota, capacity, limit, threshold
 
 **Pool reset**:
@@ -51,7 +55,7 @@ How many Wallhaven API calls a minute the refill may make: 35 by default, never 
 _Avoid_: rate limit, quota, throttle
 
 **Walk**:
-One continuous sweep of search pages for one refill strategy. A random walk carries the seed Wallhaven returned so its pages do not repeat each other, and ends when the pool reaches its target or a page comes back empty; the next one starts from a fresh seed. A lookalike walk is about one subject, a favourite or like, and ends at an empty page or its page cap, after which the next group has its turn. The two walks keep their places separately.
+One continuous sweep of search pages for one refill strategy. A random walk is for one shape and carries the seed Wallhaven returned so its pages do not repeat each other. It ends when its shape reaches its share, and the next starts from a fresh seed; or when a page comes back empty, and then Wallhaven has no more of that shape, which is not searched for again until it is edited, the pool is reset from the settings page, or wallpapi restarts. A lookalike walk is about one subject, a favourite or like, and ends at an empty page or its page cap, after which the next group has its turn. The two walks keep their places separately.
 _Avoid_: crawl, scan, sweep, pass
 
 **Batch**:
@@ -269,7 +273,7 @@ _Avoid_: deficit, underfill, fallback
 ### Output
 
 **Library**:
-The output folder of favourites, written one way only. Windows' own personalisation settings handle rotation from it. wallpapi never lists it and never reads a file back out of it; the one thing it ever asks the folder is whether a path it recorded itself is still there, and it asks that only when the favourites are downloaded. Everything wallpapi writes into it is named for its wallpaper — a Wallhaven ID and one short extension — and nothing outside it is ever written or deleted, whatever a recorded path says.
+The output folder of favourites, written one way only, and what the rotation shows. wallpapi never lists it and never opens a file in it; the one thing it ever asks the folder is whether a path it recorded itself is still there, when the favourites are downloaded and when the rotation looks for the next available favourite. The desktop is handed the path and reads the file itself. Everything wallpapi writes into it is named for its wallpaper — a Wallhaven ID and one short extension — and nothing outside it is ever written or deleted, whatever a recorded path says.
 _Avoid_: downloads, collection, gallery, output dir
 
 **Confinement**:
@@ -277,7 +281,7 @@ The guarantee that the only folder wallpapi can write into or delete from is the
 _Avoid_: sandbox, jail, validation, sanitising
 
 **Favourite download**:
-Writing a library file for every favourite that has not got one, on demand rather than at submission. The one-way half of library reconciliation, and the only place wallpapi looks at the folder: a favourite counts as missing its file when there is no recorded path, when the recorded path is not on the disk, or when it no longer resolves inside the library folder. It never deletes, so it is the repair for a library deleted in Explorer, moved, or arriving on a new machine with the evidence log.
+Writing a library file for every favourite that has not got one, on demand rather than at submission. The one-way half of library reconciliation, and the only writer that looks at the folder: a favourite counts as missing its file when there is no recorded path, when the recorded path is not on the disk, or when it no longer resolves inside the library folder. It never deletes, so it is the repair for a library deleted in Explorer, moved, or arriving on a new machine with the evidence log.
 _Avoid_: sync, restore, rebuild, repair
 
 **Library reconciliation**:
@@ -291,6 +295,40 @@ _Avoid_: image cache, thumbs, local store, static files
 **Core service**:
 Legacy term. It was the single interface between the UI and everything else until 2026-10-03, and is now the modules, `compose.py` and `workflows.py`; the heading stays so the ADRs that name it still resolve.
 _Avoid_: engine, manager, API, backend
+
+### The desktop
+
+**Desktop**:
+The operating system's wallpaper, as wallpapi sees it: the displays attached, one fit mode for all of them, and a file shown on each. wallpapi sets it, and leaves the last wallpapers in place when it stops.
+_Avoid_: wallpaper setter, OS, shell
+
+**Display**:
+One attached monitor, known by an id that survives a reboot, with its position and size on the desktop. Not a screen, which is where a judgement is asked.
+_Avoid_: screen, monitor, output
+
+**Rotation**:
+Showing the favourites on every display in turn, each display changing every interval.
+_Avoid_: slideshow, cycle, playlist
+
+**Mode**:
+How a display's ring is ordered. Date added is the first; the ring is rebuilt in its mode whenever the display changes.
+_Avoid_: order, sort, strategy
+
+**Ring**:
+The available favourites in a display's mode, walked one way round from the picture it shows and wrapping from the last to the first. Never stored.
+_Avoid_: playlist, queue, list
+
+**Date added**:
+The mode that orders favourites by when each became one: the time of the judgement that decides it, oldest first. Favourites made by one judgement fall in wallpaper order.
+_Avoid_: order (an instrument), chronological, newest
+
+**Available**:
+Of a favourite: its recorded library file is on the disk, so a display can show it. The rotation passes over one that is not.
+_Avoid_: downloaded, present, valid
+
+**Tick**:
+The one moment, about every second, at which the rotation changes every display whose next change has come, all together.
+_Avoid_: timer, poll, interval
 
 ### Configuration
 
