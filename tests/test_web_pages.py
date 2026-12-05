@@ -509,6 +509,28 @@ def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_p
     ]
 
 
+@pytest.mark.parametrize(
+    ("stored", "offered"),
+    [
+        pytest.param({}, {"data-rotation-next", "data-rotation-pause"}, id="rotating"),
+        pytest.param({"rotation_paused": "on"}, {"data-rotation-next", "data-rotation-resume"}, id="paused"),
+        pytest.param({"rotation": "off"}, set[str](), id="rotation off"),
+    ],
+)
+def test_the_settings_page_offers_next_and_pause_or_resume_while_rotating(
+    db_path: Path, stored: dict[str, str], offered: set[str]
+) -> None:
+    harness = make_harness(db_path)
+    with harness.write() as write:
+        settings.update(write, **stored)
+
+    with serving(harness) as client:
+        page = client.get("/settings").text
+
+    controls = page.split('<article id="rotation-controls">', 1)[1].split("</article>", 1)[0]
+    assert set(re.findall(r"data-rotation-\w+", controls)) == offered
+
+
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     db_path: Path, tmp_path: Path
 ) -> None:
