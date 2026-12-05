@@ -1,0 +1,68 @@
+{#
+  One unlinked **Display**'s row in the Displays controls: its own **mode** and interval, and its own Next and
+  Pause or Resume. `row` is a `rotation.DisplayRow`, `number` its place among the unlinked ones, from 1.
+
+  One form per **Display**, so every control in it posts the id with it from the hidden field: in the form,
+  not the path, because a Windows id is a device path with `\`, `?` and `#` in it. Changing a list saves at
+  once (`hx-trigger="change"` on the form), as there is nothing else to fill in. The lists offer only the
+  choices the settings module lists for the linked ones, so their refusal words are that module's too.
+#}
+<form
+  hx-post="/rotation/display"
+  hx-trigger="change"
+  hx-target="#rotation-controls"
+  hx-swap="outerHTML"
+  data-rotation-display="{{ row.id }}"
+>
+  <fieldset>
+    <legend>
+      Display {{ number }} <small>{{ row.width }} × {{ row.height }} at {{ row.x }}, {{ row.y }}</small>
+    </legend>
+    <input type="hidden" name="display" value="{{ row.id }}" />
+    <label for="display-{{ number }}-mode">Mode</label>
+    <select id="display-{{ number }}-mode" name="mode">
+      {%- for value, label in mode_choices %}
+      <option value="{{ value }}"{% if value == row.mode %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+    <label for="display-{{ number }}-interval">Change every</label>
+    <select id="display-{{ number }}-interval" name="interval">
+      {%- for value, label in interval_choices %}
+      <option value="{{ value }}"{% if value == row.interval | string %} selected{% endif %}>{{ label }}</option>
+      {%- endfor %}
+    </select>
+    <p>{% if row.paused %}Paused: holds its picture.{% else %}Rotating.{% endif %}</p>
+    <div role="group">
+      <button
+        type="button"
+        class="outline secondary"
+        hx-post="/rotation/display/next"
+        hx-target="#rotation-controls"
+        hx-swap="outerHTML"
+        hx-disabled-elt="this"
+        data-rotation-display-next
+      >Next</button>
+      {% if row.paused %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/display/resume"
+          hx-target="#rotation-controls"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-display-resume
+        >Resume</button>
+      {% else %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/display/pause"
+          hx-target="#rotation-controls"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-display-pause
+        >Pause</button>
+      {% endif %}
+    </div>
+  </fieldset>
+</form>

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from wallpapi import batches, evidence_log, lineup, pool, settings, storage, thumbnails
+from wallpapi import batches, evidence_log, lineup, pool, rotation, settings, storage, thumbnails
 from wallpapi.batches import Batch, SubmissionRefused, Submitted
 from wallpapi.compose import Modules
 from wallpapi.evidence_log import HistoryEntry, HistoryRefused, Theme
@@ -224,7 +224,7 @@ def delete_mix(modules: Modules, name: str) -> SettingsRefused | None:
 
 
 def next_rotation(modules: Modules) -> None:
-    """Next for all **Displays**: each moves on at the next **tick**, its interval from now."""
+    """Next for all **Displays**: each moves on at the next **tick**, then changes on the shared schedule."""
     with storage.write(modules.connect()) as write:
         modules.rotation.next_all(write)
 
@@ -240,12 +240,46 @@ def pause_rotation(modules: Modules) -> Settings:
 
 
 def resume_rotation(modules: Modules) -> Settings:
-    """Resume for all **Displays**: each schedule restarts from now, in one transaction with the setting."""
+    """Resume for all **Displays**: each back on the shared schedule, in one transaction with the setting."""
     with storage.write(modules.connect()) as write:
         updated = settings.update(write, rotation_paused=False)
         assert isinstance(updated, Settings), updated
         modules.rotation.resume_all(write)
         return updated
+
+
+def link_displays(modules: Modules, linked: bool) -> None:
+    """The Link Displays switch: every **Display** on the linked settings, or each on a copy of its own
+    (ADR 0035)."""
+    with storage.write(modules.connect()) as write:
+        if linked:
+            modules.rotation.link_all(write)
+        else:
+            modules.rotation.unlink_all(write)
+
+
+def save_display(modules: Modules, display_id: str, *, mode: str, interval: str) -> SettingsRefused | None:
+    """One unlinked **Display**'s own **mode** and interval, or why not."""
+    with storage.write(modules.connect()) as write:
+        return rotation.save_display(write, display_id, mode=mode, interval=interval)
+
+
+def next_display(modules: Modules, display_id: str) -> None:
+    """Next for one unlinked **Display**."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.next_display(write, display_id)
+
+
+def pause_display(modules: Modules, display_id: str) -> None:
+    """Pause for one unlinked **Display**."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.pause_display(write, display_id)
+
+
+def resume_display(modules: Modules, display_id: str) -> None:
+    """Resume for one unlinked **Display**."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.resume_display(write, display_id)
 
 
 @dataclass(frozen=True, slots=True)

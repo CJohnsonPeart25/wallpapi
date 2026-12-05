@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import Harness, batch_id_of, judge, live, make_harness, serving, submit_with
 from tests.fakes import catalogue_of, wallpaper
 from wallpapi import settings, workflows
+from wallpapi.desktop import Display
 from wallpapi.model import Verdict
 from wallpapi.settings import Field, Section, Settings
 from wallpapi.web.app import TEMPLATES_DIR
@@ -512,8 +513,12 @@ def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_p
 @pytest.mark.parametrize(
     ("stored", "offered"),
     [
-        pytest.param({}, {"data-rotation-next", "data-rotation-pause"}, id="rotating"),
-        pytest.param({"rotation_paused": "on"}, {"data-rotation-next", "data-rotation-resume"}, id="paused"),
+        pytest.param({}, {"data-rotation-next", "data-rotation-pause", "data-rotation-link"}, id="rotating"),
+        pytest.param(
+            {"rotation_paused": "on"},
+            {"data-rotation-next", "data-rotation-resume", "data-rotation-link"},
+            id="paused",
+        ),
         pytest.param({"rotation": "off"}, set[str](), id="rotation off"),
     ],
 )
@@ -529,6 +534,44 @@ def test_the_settings_page_offers_next_and_pause_or_resume_while_rotating(
 
     controls = page.split('<article id="rotation-controls">', 1)[1].split("</article>", 1)[0]
     assert set(re.findall(r"data-rotation-\w+", controls)) == offered
+
+
+LEFT = Display("DISPLAY#LEFT", x=0, y=0, width=1920, height=1080)
+RIGHT = Display("DISPLAY#RIGHT", x=1920, y=0, width=2560, height=1440)
+
+
+def _displays_article(client: TestClient) -> str:
+    page = client.get("/settings").text
+    return page.split('<article id="rotation-controls">', 1)[1].split("</article>", 1)[0]
+
+
+def test_linked_displays_show_the_switch_on_and_unlinked_ones_a_row_each_of_their_own(db_path: Path) -> None:
+    """A row only while unlinked: linked **Displays** move with the controls for all, so a row of theirs
+    would offer controls that do nothing (ADR 0035)."""
+    harness = make_harness(db_path, displays=(LEFT, RIGHT))
+    harness.modules.rotation.tick(harness.connect())
+
+    with serving(harness) as client:
+        linked = _displays_article(client)
+        workflows.link_displays(harness.modules, False)
+        workflows.save_display(harness.modules, RIGHT.id, mode="date_added", interval="60")
+        workflows.pause_display(harness.modules, RIGHT.id)
+        unlinked = _displays_article(client)
+
+    assert re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", linked)
+    assert "data-rotation-display=" not in linked
+    assert not re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", unlinked)
+    rows = dict(re.findall(r'data-rotation-display="([^"]+)"(.*?)</form>', unlinked, flags=re.DOTALL))
+    assert list(rows) == [LEFT.id, RIGHT.id]
+    assert f'name="display" value="{RIGHT.id}"' in rows[RIGHT.id]
+    assert [re.findall(r'<option value="(\w+)" selected>', row) for row in rows.values()] == [
+        ["date_added", "1800"],
+        ["date_added", "60"],
+    ]
+    assert [set(re.findall(r"data-rotation-display-\w+", row)) for row in rows.values()] == [
+        {"data-rotation-display-next", "data-rotation-display-pause"},
+        {"data-rotation-display-next", "data-rotation-display-resume"},
+    ]
 
 
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(

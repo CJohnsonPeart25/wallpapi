@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.types import Lifespan
 
-from wallpapi import batches, evidence_log, pool, settings, workflows
+from wallpapi import batches, evidence_log, pool, rotation, settings, workflows
 from wallpapi.batches import Batch, BatchUnavailable, SubmissionRefused
 from wallpapi.compose import Modules, background_loops
 from wallpapi.evidence_log import HistoryEntry, HistoryRefused, ResolvedVerdict, Theme
@@ -266,9 +266,24 @@ def _pool_reset_context(connection: sqlite3.Connection) -> dict[str, object]:
     return {"pool_size": pool.size(connection), "live": batches.live(connection)}
 
 
-def _rotation_context(current: Settings) -> dict[str, object]:
-    """What the Next and Pause controls show: nothing to press while rotation is off."""
-    return {"rotating": current.rotation, "paused": current.rotation_paused}
+def _rotation_context(connection: sqlite3.Connection) -> dict[str, object]:
+    """What the Displays controls show: nothing to press while rotation is off. The Link Displays switch is
+    on while every remembered **Display** is linked, so on with none; each unlinked one has a row."""
+    current = settings.get(connection)
+    rows = rotation.displays(connection)
+    return {
+        "rotating": current.rotation,
+        "paused": current.rotation_paused,
+        "linked": all(row.linked for row in rows),
+        "unlinked": [row for row in rows if not row.linked],
+        "mode_choices": Settings.rotation_mode.choices,
+        "interval_choices": Settings.rotation_interval.choices,
+    }
+
+
+def _rotation_controls(request: Request, modules: Modules) -> HTMLResponse:
+    """The Displays controls as they now stand, for a control to swap in over itself."""
+    return templates.TemplateResponse(request, "rotation_controls.html", _rotation_context(modules.connect()))
 
 
 def _settings_page(
@@ -307,7 +322,7 @@ def _settings_page(
             "deleted": deleted,
             "download": download,
             **_pool_reset_context(connection),
-            **_rotation_context(settings.get(connection)),
+            **_rotation_context(connection),
         },
         status_code=HTTPStatus.OK if refused is None else HTTPStatus.BAD_REQUEST,
     )
@@ -672,25 +687,67 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
 def next_rotation(request: Request, modules: Wired) -> HTMLResponse:
     """Next for all **Displays**, answering with the controls in place."""
     workflows.next_rotation(modules)
-    return templates.TemplateResponse(
-        request, "rotation_controls.html", _rotation_context(settings.get(modules.connect()))
-    )
+    return _rotation_controls(request, modules)
 
 
 @router.post("/rotation/pause", response_class=HTMLResponse)
 def pause_rotation(request: Request, modules: Wired) -> HTMLResponse:
     """Pause for all **Displays**, answering with the controls, now offering Resume."""
-    return templates.TemplateResponse(
-        request, "rotation_controls.html", _rotation_context(workflows.pause_rotation(modules))
-    )
+    workflows.pause_rotation(modules)
+    return _rotation_controls(request, modules)
 
 
 @router.post("/rotation/resume", response_class=HTMLResponse)
 def resume_rotation(request: Request, modules: Wired) -> HTMLResponse:
     """Resume for all **Displays**, answering with the controls, now offering Pause."""
-    return templates.TemplateResponse(
-        request, "rotation_controls.html", _rotation_context(workflows.resume_rotation(modules))
-    )
+    workflows.resume_rotation(modules)
+    return _rotation_controls(request, modules)
+
+
+@router.post("/rotation/link", response_class=HTMLResponse)
+def link_displays(request: Request, modules: Wired, linked: Annotated[str, Form()] = "on") -> HTMLResponse:
+    """The Link Displays switch, answering with the controls: a row per unlinked **Display**, or none.
+    Only `off` unlinks; anything else links, as **Displays** are by default."""
+    workflows.link_displays(modules, linked != "off")
+    return _rotation_controls(request, modules)
+
+
+@router.post("/rotation/display", response_class=HTMLResponse)
+def save_display(
+    request: Request,
+    modules: Wired,
+    display: Annotated[str, Form()],
+    mode: Annotated[str, Form()],
+    interval: Annotated[str, Form()],
+) -> HTMLResponse:
+    """One unlinked **Display**'s own **mode** and interval. The id travels in the form, not the path: a
+    Windows id is a device path. The row offers only the listed choices, so a refusal is a bare 400 in the
+    setting's words."""
+    refused = workflows.save_display(modules, display, mode=mode, interval=interval)
+    if refused is not None:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=refused.message)
+    return _rotation_controls(request, modules)
+
+
+@router.post("/rotation/display/next", response_class=HTMLResponse)
+def next_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
+    """Next for one unlinked **Display**, answering with the controls."""
+    workflows.next_display(modules, display)
+    return _rotation_controls(request, modules)
+
+
+@router.post("/rotation/display/pause", response_class=HTMLResponse)
+def pause_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
+    """Pause for one unlinked **Display**, answering with the controls, its row now offering Resume."""
+    workflows.pause_display(modules, display)
+    return _rotation_controls(request, modules)
+
+
+@router.post("/rotation/display/resume", response_class=HTMLResponse)
+def resume_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
+    """Resume for one unlinked **Display**, answering with the controls, its row now offering Pause."""
+    workflows.resume_display(modules, display)
+    return _rotation_controls(request, modules)
 
 
 @router.post("/settings/shapes")

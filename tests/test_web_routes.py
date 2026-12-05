@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import Harness, batch_id_of, favourite, judge, live, make_harness, serving
 from tests.fakes import STUB_DIRECTION, THUMBNAIL_BYTES, catalogue_of, wallpaper
-from wallpapi import batches, evidence_log, lineup, pool, settings, workflows
+from wallpapi import batches, evidence_log, lineup, pool, rotation, settings, workflows
 from wallpapi.batches import SubmissionRefused
 from wallpapi.desktop import Display
 from wallpapi.evidence_log import HISTORY_PAGE_SIZE, HistoryRefused
@@ -1627,9 +1627,9 @@ def test_every_refusal_reason_has_its_own_entry() -> None:
 ONE_DISPLAY = Display("DISPLAY#ONE", x=0, y=0, width=1920, height=1080)
 
 
-def _rotating(db_path: Path, tmp_path: Path) -> Harness:
-    """One **Display** showing the first of two **Favourites**, each with its file on the disk."""
-    harness = make_harness(db_path, displays=(ONE_DISPLAY,))
+def _rotating(db_path: Path, tmp_path: Path, displays: tuple[Display, ...] = (ONE_DISPLAY,)) -> Harness:
+    """Each **Display** showing the first of two **Favourites**, each with its file on the disk."""
+    harness = make_harness(db_path, displays=displays)
     workflows.save_settings(harness.modules, library_path=str(tmp_path / "Library"))
     judge(harness, wp0001=Verdict.FAVOURITE, wp0002=Verdict.FAVOURITE)
     for written in harness.library.written:
@@ -1676,3 +1676,85 @@ def test_pause_and_resume_answer_with_the_controls_offering_the_other(db_path: P
     assert not settings.get(harness.connect()).rotation_paused
     assert "data-rotation-pause" in resumed.text
     assert "data-rotation-resume" not in resumed.text
+
+
+# -- Link Displays, and each unlinked Display's own settings, Next, Pause and Resume ------------------
+
+LEFT = Display("DISPLAY#LEFT", x=0, y=0, width=1920, height=1080)
+RIGHT = Display("DISPLAY#RIGHT", x=1920, y=0, width=2560, height=1440)
+
+
+def _by_id(harness: Harness) -> dict[str, rotation.DisplayRow]:
+    return {row.id: row for row in rotation.displays(harness.connect())}
+
+
+def _row_of(response: str, display: Display) -> str:
+    """The part of the answered article that is that **Display**'s own row."""
+    return response.split(f'data-rotation-display="{display.id}"', 1)[1].split("</form>", 1)[0]
+
+
+def test_the_link_switch_unlinks_every_display_and_links_them_again(db_path: Path, tmp_path: Path) -> None:
+    """In place, as Next answers. What linking does to each schedule is `test_rotation.py`'s."""
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        unlinked = client.post("/rotation/link", data={"linked": "off"}, follow_redirects=False)
+        own = _by_id(harness)
+        linked = client.post("/rotation/link", data={"linked": "on"}, follow_redirects=False)
+
+    assert unlinked.status_code == linked.status_code == HTTPStatus.OK
+    assert 'id="rotation-controls"' in unlinked.text
+    assert "<html" not in unlinked.text
+    assert [(row.linked, row.interval) for row in own.values()] == [(False, 1800), (False, 1800)]
+    assert re.findall(r'data-rotation-display="([^"]+)"', unlinked.text) == [LEFT.id, RIGHT.id]
+    assert all(row.linked for row in _by_id(harness).values())
+    assert "data-rotation-display=" not in linked.text
+
+
+def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_theirs(
+    db_path: Path, tmp_path: Path
+) -> None:
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        client.post("/rotation/link", data={"linked": "off"})
+        saved = client.post(
+            "/rotation/display", data={"display": LEFT.id, "mode": "date_added", "interval": "60"}
+        )
+
+    assert saved.status_code == HTTPStatus.OK
+    assert {key: row.interval for key, row in _by_id(harness).items()} == {LEFT.id: 60, RIGHT.id: 1800}
+    assert '<option value="60" selected>' in _row_of(saved.text, LEFT)
+    assert '<option value="1800" selected>' in _row_of(saved.text, RIGHT)
+
+
+def test_a_refused_display_save_says_why_and_writes_nothing(db_path: Path, tmp_path: Path) -> None:
+    """The page offers only the listed intervals, so only a hand-made post is refused: a bare 400 in the
+    setting's words."""
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        client.post("/rotation/link", data={"linked": "off"})
+        refused = client.post(
+            "/rotation/display", data={"display": LEFT.id, "mode": "date_added", "interval": "7"}
+        )
+
+    assert refused.status_code == HTTPStatus.BAD_REQUEST
+    assert "Choose one of the listed intervals." in refused.text
+    assert _by_id(harness)[LEFT.id].interval == 1800
+
+
+def test_next_pause_and_resume_for_one_display_touch_only_that_one(db_path: Path, tmp_path: Path) -> None:
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        client.post("/rotation/link", data={"linked": "off"})
+        paused = client.post("/rotation/display/pause", data={"display": LEFT.id})
+        held = _by_id(harness)
+        client.post("/rotation/display/next", data={"display": LEFT.id})
+        _tick(harness)
+        resumed = client.post("/rotation/display/resume", data={"display": LEFT.id})
+
+    assert paused.status_code == resumed.status_code == HTTPStatus.OK
+    assert (held[LEFT.id].paused, held[RIGHT.id].paused) == (True, False)
+    assert "data-rotation-display-resume" in _row_of(paused.text, LEFT)
+    assert "data-rotation-display-pause" in _row_of(paused.text, RIGHT)
+    assert [len(harness.desktop.shown_on(each.id)) for each in (LEFT, RIGHT)] == [2, 1]
+    assert _by_id(harness)[LEFT.id].paused is False
+    assert "data-rotation-display-pause" in _row_of(resumed.text, LEFT)

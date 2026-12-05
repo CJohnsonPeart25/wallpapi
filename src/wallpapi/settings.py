@@ -750,7 +750,8 @@ class Settings:
         message="Choose one of the listed intervals.",
         section=_ROTATION,
         label="Change every",
-        help="Displays change together on one shared tick. A new interval applies after each display's "
+        help="Displays change together on one shared schedule. Linked displays all use this mode and "
+        "interval; an unlinked one has its own, under Displays. A new interval applies after each display's "
         "next change.",
     )
     rotation_paused = Field(
