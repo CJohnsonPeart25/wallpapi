@@ -327,16 +327,20 @@ Of a favourite: its recorded library file is on the disk, so a display can show 
 _Avoid_: downloaded, present, valid
 
 **Tick**:
-The one moment, about every second, at which the rotation changes every display whose next change has come, all together.
+The one moment, about every second, at which the rotation changes every display whose next change has come, all together. Every display's changes fall on one shared schedule, whole intervals from a fixed moment, so displays on one interval always change together, and displays on two different intervals change together whenever the longer one comes round. A change made off the schedule — a first picture, a display back after being away, a Next, a Resume — rejoins it at its next point.
 _Avoid_: timer, poll, interval
 
 **Next**:
-Moving a display on to the following available favourite in its ring now, rather than when its interval comes; its interval starts again from that moment. It records nothing in the evidence log.
+Moving a display on to the following available favourite in its ring now, rather than when its interval comes. Its next change is then the next point on the shared schedule, however soon, so it stays in step with the others. Linked displays move with Next for all; an unlinked display also has a Next of its own. It records nothing in the evidence log.
 _Avoid_: skip (a batch's), advance, shuffle
 
 **Pause**:
-Holding the picture each display shows: a paused display has no next change until Resume, which starts its interval again from that moment. Next still moves a paused display on, and it stays paused. Not rotation off, which leaves the desktop to the operating system.
+Holding the picture a display shows: a paused display has no next change until Resume, which puts it back on the shared schedule at its next point. Pause for all holds every display; an unlinked display can also be paused and resumed on its own. Next still moves a paused display on, and it stays paused. Not rotation off, which leaves the desktop to the operating system.
 _Avoid_: stop, freeze, hold
+
+**Linked settings**:
+The one mode, interval and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once. Unlinking gives each display a copy of the linked settings, so nothing changes on screen; linking again drops each display's own.
+_Avoid_: global settings, default settings, sync
 
 ### Configuration
 
