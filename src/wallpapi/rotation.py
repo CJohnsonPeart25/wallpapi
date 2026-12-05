@@ -53,10 +53,12 @@ most (invariant 12)."""
 @dataclass(frozen=True, slots=True)
 class _Held:
     """A **Display**'s row: what it shows, with that picture's date added when it was shown, and when its next
-    change is due."""
+    change is due. `stored_next` is that next change as the row held it when read, for the **tick**'s write to
+    tell whether a request has moved it since (vjs.19); a row the **tick** works out has none."""
 
     current: Added | None
     next_change_at: dt.datetime | None
+    stored_next: str | None = None
 
     def due(self, now: dt.datetime) -> bool:
         if self.current is None:
@@ -110,10 +112,11 @@ class Rotation:
             shown = Added(picked.wallpaper_id, picked.added_at)
             changed[display.id] = _Held(shown, _following(now, interval))
         with storage.write(connection) as write:
-            # Read again inside the write: a Pause that landed while this tick was showing still holds.
+            # Read again inside the write: a Pause that landed while this tick was showing still holds, and so
+            # does a Display that was new when read.
             if settings.get(write).rotation_paused:
                 changed = {key: _Held(row.current, None) for key, row in changed.items()}
-            _record(write, attached, changed, now)
+            _record(write, attached, held, changed, now)
 
     def next_all(self, write: sqlite3.Connection) -> None:
         """Make every **Display** due now. The **tick** shows each its next available picture within a
@@ -147,6 +150,7 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             if row["current_wallpaper_id"] is None
             else Added(str(row["current_wallpaper_id"]), _moment(row["current_added_at"])),
             next_change_at=None if row["next_change_at"] is None else _moment(row["next_change_at"]),
+            stored_next=None if row["next_change_at"] is None else str(row["next_change_at"]),
         )
         for row in connection.execute(
             "SELECT id, current_wallpaper_id, current_added_at, next_change_at FROM displays"
@@ -182,27 +186,44 @@ def _following(now: dt.datetime, interval: dt.timedelta) -> dt.datetime:
 
 
 def _record(
-    write: sqlite3.Connection, attached: Sequence[Display], changed: dict[str, _Held], now: dt.datetime
+    write: sqlite3.Connection,
+    attached: Sequence[Display],
+    held: dict[str, _Held],
+    changed: dict[str, _Held],
+    now: dt.datetime,
 ) -> None:
     """Every attached **Display**'s position, size and last seen, and each changed one's picture and next
-    change, in the one write."""
+    change, in the one write. A next change that is no longer what the **tick** read was moved by a request
+    while it showed (a Next, a Pause, a Resume), and is kept (vjs.19)."""
     seen = iso_utc(now)
     write.executemany(
         _UPSERT_DISPLAY,
         [(each.id, each.x, each.y, each.width, each.height, seen) for each in attached],
     )
     write.executemany(
-        "UPDATE displays SET current_wallpaper_id = ?, current_added_at = ?, next_change_at = ? WHERE id = ?",
+        _RECORD_CHANGE,
         [
             (
                 None if row.current is None else row.current.item,
                 None if row.current is None else iso_utc(row.current.added_at),
+                held.get(display_id, _NEW).stored_next,
                 None if row.next_change_at is None else iso_utc(row.next_change_at),
                 display_id,
             )
             for display_id, row in changed.items()
         ],
     )
+
+
+_RECORD_CHANGE = """
+UPDATE displays SET
+    current_wallpaper_id = ?,
+    current_added_at = ?,
+    next_change_at = CASE WHEN next_change_at IS ? THEN ? ELSE next_change_at END
+WHERE id = ?
+"""
+"""A changed **Display**'s picture, and its next change only if it still holds the stored text the **tick**
+read: compare-and-set, so a request committed while the **tick** showed is not overwritten."""
 
 
 _UPSERT_DISPLAY = """

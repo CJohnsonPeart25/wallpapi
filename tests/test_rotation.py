@@ -407,3 +407,25 @@ def test_next_while_paused_moves_every_display_on_and_stays_paused(rig: Rotation
         _next_interval(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_a_next_that_lands_in_the_middle_of_a_tick_is_not_overwritten_by_it(rig: RotationRig) -> None:
+    """The **tick** reads each row, shows, then writes its next change: a Next pressed between must keep its
+    own (vjs.19). Each **Display** then moves on again at the following **tick**, once for the schedule and
+    once for the press, and is back on the shared schedule after."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003", "wp0004")
+    _tick(rig)
+
+    rig.desktop.while_showing = lambda: _press_next(rig)
+    rig.library.clock.advance(_seconds_to_grid(rig) + 0.5)
+    _tick(rig)
+    rig.library.clock.advance(0.5)
+    _tick(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+    rig.library.clock.advance(_seconds_to_grid(rig) - 1)
+    _tick(rig)
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"], "nothing more until the schedule"
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003", "wp0004"]
