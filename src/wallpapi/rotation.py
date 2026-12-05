@@ -13,8 +13,15 @@ carries on from where it sat. A **Favourite** is available when its recorded **L
 disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
+**Next**, **Pause** and Resume act on every **Display** by writing its row, on the caller's write handle:
+Next makes each due at that moment, Pause clears each next change, Resume sets each one interval on. Only
+the rotation's thread calls the **Desktop**, so Next shows on the following **tick**, within a second, and
+a web request never makes a COM call. The **tick** reads `rotation_paused` again inside its write, so a
+Pause that lands while it is showing is not undone by a next change it worked out before.
+
 Every **Display** uses the one set of rotation settings and walks date added; it records nothing in the
-**Evidence log**. Only this module reads or writes `displays`, in a short write of its own (ADR 0033).
+**Evidence log**. Only this module reads or writes `displays`, in a short write of its own or the
+caller's (ADR 0033).
 """
 
 from __future__ import annotations
@@ -101,7 +108,34 @@ class Rotation:
             shown = Added(picked.wallpaper_id, picked.added_at)
             changed[display.id] = _Held(shown, _following(was, now, interval))
         with storage.write(connection) as write:
+            # Read again inside the write: a Pause that landed while this tick was showing still holds.
+            if settings.get(write).rotation_paused:
+                changed = {key: _Held(row.current, None) for key, row in changed.items()}
             _record(write, attached, changed, now)
+
+    def next_all(self, write: sqlite3.Connection) -> None:
+        """Make every **Display** due now. The **tick** shows each its next available picture within a
+        second, and steps its next change on from this moment, so the interval runs from the press. Only the
+        rotation's thread calls the **Desktop**. A paused **Display** moves on and stays paused."""
+        write.execute(
+            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
+            (iso_utc(self._clock.now()),),
+        )
+
+    def pause_all(self, write: sqlite3.Connection) -> None:
+        """Hold every **Display**'s picture: none has a next change. The caller stores `rotation_paused` in
+        the same write, so a **Display** that changes while paused gets no next change either."""
+        write.execute("UPDATE displays SET next_change_at = NULL")
+
+    def resume_all(self, write: sqlite3.Connection) -> None:
+        """Restart every **Display**'s schedule from this moment: its next change one interval on, so the
+        picture it holds gets its full time. One that shows nothing yet stays due. The caller clears
+        `rotation_paused` in the same write."""
+        interval = dt.timedelta(seconds=settings.get(write).rotation_interval)
+        write.execute(
+            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
+            (iso_utc(self._clock.now() + interval),),
+        )
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:

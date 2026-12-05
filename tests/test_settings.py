@@ -89,6 +89,7 @@ REFUSALS = [
     *[("rotation", bad, Reason.NOT_A_CHOICE) for bad in ("yes", "true", "1", "")],
     # Intervals outside the list would never meet the others on the shared tick.
     *[("rotation_interval", bad, Reason.NOT_A_CHOICE) for bad in ("15", "1800.0", "half an hour", "")],
+    *[("rotation_paused", bad, Reason.NOT_A_CHOICE) for bad in ("yes", "true", "1", "")],
 ]
 
 

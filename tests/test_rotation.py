@@ -84,6 +84,26 @@ def _next_interval(rig: RotationRig) -> None:
     _tick(rig)
 
 
+def _pause(rig: RotationRig) -> None:
+    """Pause for all, as the workflow does: the setting and every **Display**'s schedule in one write."""
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, rotation_paused="on"), settings.Settings)
+        rig.rotation.pause_all(write)
+
+
+def _resume(rig: RotationRig) -> None:
+    """Resume for all, as the workflow does."""
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, rotation_paused="off"), settings.Settings)
+        rig.rotation.resume_all(write)
+
+
+def _press_next(rig: RotationRig) -> None:
+    """Next for all, as the workflow does: it changes no setting."""
+    with storage.write(rig.library.connection) as write:
+        rig.rotation.next_all(write)
+
+
 def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
@@ -242,3 +262,104 @@ def test_a_loop_told_to_stop_before_its_first_tick_shows_nothing(rig: RotationRi
     rotation.rotation_loop(rig.rotation, lambda: rig.library.connection, stop)
 
     assert rig.desktop.shown == []
+
+
+def test_pause_holds_every_display_however_long_the_clock_runs(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+
+    _pause(rig)
+    for _ in range(5):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_display_attached_while_paused_shows_its_first_picture_and_then_holds(rig: RotationRig) -> None:
+    rig.desktop.attached.remove(RIGHT)
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+    _pause(rig)
+
+    rig.desktop.attached.append(RIGHT)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_pause_that_lands_in_the_middle_of_a_tick_still_holds(rig: RotationRig) -> None:
+    """The **tick** reads the settings, shows, then writes: a Pause pressed between its read and its write
+    must not be undone by a next change worked out before it."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    rig.desktop.while_showing = lambda: _pause(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_resume_restarts_every_display_one_interval_from_the_press(rig: RotationRig) -> None:
+    """Not from the old schedule: the picture held gets its full interval again."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _pause(rig)
+    rig.library.clock.advance(2 * INTERVAL + 7)
+    _tick(rig)
+
+    _resume(rig)
+    rig.library.clock.advance(INTERVAL - 1)
+    _tick(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"], "nothing is due a second early"
+
+    rig.library.clock.advance(1)
+    _tick(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_next_moves_every_display_on_at_the_next_tick_and_restarts_its_interval_from_the_press(
+    rig: RotationRig,
+) -> None:
+    """The **tick** that shows it comes up to a second after the press; the interval runs from the press."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    rig.library.clock.advance(7)
+
+    _press_next(rig)
+    rig.library.clock.advance(0.5)
+    _tick(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+    rig.library.clock.advance(INTERVAL - 0.5)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_next_passes_over_a_favourite_whose_file_is_missing(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _favourite(rig, "wp0002", on_disk=False)
+    _favourite(rig, "wp0003")
+    _tick(rig)
+
+    _press_next(rig)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0003"]
+
+
+def test_next_while_paused_moves_every_display_on_and_stays_paused(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _pause(rig)
+
+    _press_next(rig)
+    _tick(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]

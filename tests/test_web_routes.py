@@ -22,6 +22,7 @@ from tests.conftest import Harness, batch_id_of, favourite, judge, live, make_ha
 from tests.fakes import STUB_DIRECTION, THUMBNAIL_BYTES, catalogue_of, wallpaper
 from wallpapi import batches, evidence_log, lineup, pool, settings, workflows
 from wallpapi.batches import SubmissionRefused
+from wallpapi.desktop import Display
 from wallpapi.evidence_log import HISTORY_PAGE_SIZE, HistoryRefused
 from wallpapi.lineup import LineupRefused
 from wallpapi.model import Mix, Verdict
@@ -1619,3 +1620,59 @@ def test_every_refusal_reason_has_its_own_entry() -> None:
 
     assert len(REFUSALS) == len(reasons)
     assert all(REFUSALS.keys() & {reason} for reason in reasons)
+
+
+# -- Next and Pause for all Displays -----------------------------------------------------------------
+
+ONE_DISPLAY = Display("DISPLAY#ONE", x=0, y=0, width=1920, height=1080)
+
+
+def _rotating(db_path: Path, tmp_path: Path) -> Harness:
+    """One **Display** showing the first of two **Favourites**, each with its file on the disk."""
+    harness = make_harness(db_path, displays=(ONE_DISPLAY,))
+    workflows.save_settings(harness.modules, library_path=str(tmp_path / "Library"))
+    judge(harness, wp0001=Verdict.FAVOURITE, wp0002=Verdict.FAVOURITE)
+    for written in harness.library.written:
+        written.destination.parent.mkdir(parents=True, exist_ok=True)
+        written.destination.write_bytes(b"jpeg")
+    _tick(harness)
+    return harness
+
+
+def _tick(harness: Harness) -> None:
+    harness.modules.rotation.tick(harness.connect())
+
+
+def _shown(harness: Harness) -> list[str]:
+    return [name.split(".")[0] for name in harness.desktop.shown_on(ONE_DISPLAY.id)]
+
+
+def test_next_answers_with_the_controls_and_the_next_tick_moves_the_display_on(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """In place, as the **Pool reset** answers. What Next does to the schedule is `test_rotation.py`'s."""
+    harness = _rotating(db_path, tmp_path)
+    with serving(harness) as client:
+        response = client.post("/rotation/next", follow_redirects=False)
+    _tick(harness)
+
+    assert response.status_code == HTTPStatus.OK
+    assert 'id="rotation-controls"' in response.text
+    assert "<html" not in response.text
+    assert _shown(harness) == ["wp0001", "wp0002"]
+
+
+def test_pause_and_resume_answer_with_the_controls_offering_the_other(db_path: Path, tmp_path: Path) -> None:
+    harness = _rotating(db_path, tmp_path)
+    with serving(harness) as client:
+        paused = client.post("/rotation/pause", follow_redirects=False)
+        held = settings.get(harness.connect()).rotation_paused
+        resumed = client.post("/rotation/resume", follow_redirects=False)
+
+    assert paused.status_code == resumed.status_code == HTTPStatus.OK
+    assert held
+    assert "data-rotation-resume" in paused.text
+    assert "data-rotation-pause" not in paused.text
+    assert not settings.get(harness.connect()).rotation_paused
+    assert "data-rotation-pause" in resumed.text
+    assert "data-rotation-resume" not in resumed.text

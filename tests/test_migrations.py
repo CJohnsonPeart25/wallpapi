@@ -723,7 +723,8 @@ def test_a_fresh_database_has_the_one_default_shape_and_no_filters_rows(db_path:
 
 def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> None:
     """A database from before the rotation gains an empty `displays` table, so the first **tick** finds
-    every **Display** new, and the rotation settings at their defaults."""
+    every **Display** new, and the rotation settings at today's defaults, as every seeding step writes them:
+    not paused among them."""
     with raw_connection(db_path) as connection:
         storage.migrate(connection, to=19)
 
@@ -745,4 +746,4 @@ def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> N
         stored = dict(
             connection.execute("SELECT key, value FROM settings WHERE key LIKE 'rotation%'").fetchall()
         )
-    assert stored == {"rotation": "on", "rotation_interval": "1800"}
+    assert stored == {"rotation": "on", "rotation_interval": "1800", "rotation_paused": "off"}

@@ -1,0 +1,53 @@
+{#
+  The settings page's Next and Pause for all **Displays**, and what `/rotation/next`, `/rotation/pause` and
+  `/rotation/resume` swap back over it.
+
+  htmx, answering in place, as the **Pool reset** does: pressing one changes nothing else on the page, and a
+  refresh should not offer to press it again. Outside the settings form, because HTML does not nest forms.
+  The press only marks the schedules; the rotation's own thread changes the desktop within a second, so the
+  answer says what is now true of the schedule, not what is on screen. Nothing to press while rotation is off.
+#}
+<article id="rotation-controls">
+  <h2>Displays</h2>
+  {% if not rotating %}
+    <p><small>Rotation is off, so wallpapi leaves your desktop alone. Turn it on above to use Next and
+      Pause.</small></p>
+  {% else %}
+    <p><small>Next moves every display on to its next favourite within a second. Pause holds the pictures
+      shown until you resume. After either Next or Resume, each display's interval starts again from that
+      moment.</small></p>
+    <p>{% if paused %}Paused: every display holds its picture.{% else %}Rotating.{% endif %}</p>
+    <div role="group">
+      <button
+        type="button"
+        class="outline secondary"
+        hx-post="/rotation/next"
+        hx-target="#rotation-controls"
+        hx-swap="outerHTML"
+        hx-disabled-elt="this"
+        data-rotation-next
+      >Next</button>
+      {% if paused %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/resume"
+          hx-target="#rotation-controls"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-resume
+        >Resume</button>
+      {% else %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/pause"
+          hx-target="#rotation-controls"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-pause
+        >Pause</button>
+      {% endif %}
+    </div>
+  {% endif %}
+</article>
