@@ -330,6 +330,14 @@ _Avoid_: downloaded, present, valid
 The one moment, about every second, at which the rotation changes every display whose next change has come, all together.
 _Avoid_: timer, poll, interval
 
+**Next**:
+Moving a display on to the following available favourite in its ring now, rather than when its interval comes; its interval starts again from that moment. It records nothing in the evidence log.
+_Avoid_: skip (a batch's), advance, shuffle
+
+**Pause**:
+Holding the picture each display shows: a paused display has no next change until Resume, which starts its interval again from that moment. Next still moves a paused display on, and it stays paused. Not rotation off, which leaves the desktop to the operating system.
+_Avoid_: stop, freeze, hold
+
 ### Configuration
 
 **Settings**:

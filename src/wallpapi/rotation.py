@@ -13,8 +13,15 @@ carries on from where it sat. A **Favourite** is available when its recorded **L
 disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
+**Next**, **Pause** and Resume act on every **Display** by writing its row, on the caller's write handle:
+Next makes each due at that moment, Pause clears each next change, Resume sets each one interval on. Only
+the rotation's thread calls the **Desktop**, so Next shows on the following **tick**, within a second, and
+a web request never makes a COM call. The **tick** reads `rotation_paused` again inside its write, so a
+Pause that lands while it is showing is not undone by a next change it worked out before.
+
 Every **Display** uses the one set of rotation settings and walks date added; it records nothing in the
-**Evidence log**. Only this module reads or writes `displays`, in a short write of its own (ADR 0033).
+**Evidence log**. Only this module reads or writes `displays`, in a short write of its own or the
+caller's (ADR 0033).
 """
 
 from __future__ import annotations
