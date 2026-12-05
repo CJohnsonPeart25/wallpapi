@@ -99,9 +99,16 @@ class Rotation:
             except DesktopError:
                 continue
             shown = Added(picked.wallpaper_id, picked.added_at)
-            changed[display.id] = _Held(shown, _following(was, now, interval))
+            changed[display.id] = _Held(
+                shown, None if chosen.rotation_paused else _following(was, now, interval)
+            )
         with storage.write(connection) as write:
             _record(write, attached, changed, now)
+
+    def pause_all(self, write: sqlite3.Connection) -> None:
+        """Hold every **Display**'s picture: none has a next change. The caller stores `rotation_paused` in
+        the same write, so a **Display** that changes while paused gets no next change either."""
+        write.execute("UPDATE displays SET next_change_at = NULL")
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:

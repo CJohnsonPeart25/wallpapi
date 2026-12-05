@@ -357,6 +357,10 @@ def _on_off(value: bool) -> str:
     return "on" if value else "off"
 
 
+def _on_or_off(posted: str) -> bool | _Reason:
+    return {"on": True, "off": False}.get(posted.strip(), SettingsRefused.Reason.NOT_A_CHOICE)
+
+
 ROTATION_INTERVALS: Final = (
     (10, "10 seconds"),
     (30, "30 seconds"),
@@ -736,6 +740,15 @@ class Settings:
         help="Displays change together on one shared tick. A new interval applies after each display's "
         "next change.",
     )
+    rotation_paused = Field(
+        default=False,
+        parse=_on_or_off,
+        text=_on_off,
+        on_form=False,
+        message="Paused is either on or off.",
+    )
+    """Whether every **Display** holds its picture: set by Pause and Resume, not the form. A **Display**
+    attached while paused shows its first picture and then holds."""
     active_mix = Field(
         default=DEFAULT_ACTIVE_MIX,
         parse=_mix_name,

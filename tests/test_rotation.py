@@ -84,6 +84,13 @@ def _next_interval(rig: RotationRig) -> None:
     _tick(rig)
 
 
+def _pause(rig: RotationRig) -> None:
+    """Pause for all, as the workflow does: the setting and every **Display**'s schedule in one write."""
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, rotation_paused="on"), settings.Settings)
+        rig.rotation.pause_all(write)
+
+
 def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
@@ -242,3 +249,27 @@ def test_a_loop_told_to_stop_before_its_first_tick_shows_nothing(rig: RotationRi
     rotation.rotation_loop(rig.rotation, lambda: rig.library.connection, stop)
 
     assert rig.desktop.shown == []
+
+
+def test_pause_holds_every_display_however_long_the_clock_runs(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+
+    _pause(rig)
+    for _ in range(5):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_display_attached_while_paused_shows_its_first_picture_and_then_holds(rig: RotationRig) -> None:
+    rig.desktop.attached.remove(RIGHT)
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+    _pause(rig)
+
+    rig.desktop.attached.append(RIGHT)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
