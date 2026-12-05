@@ -677,10 +677,11 @@ _MIGRATION_21 = (
     "ALTER TABLE displays ADD COLUMN interval_seconds INTEGER",
     "ALTER TABLE displays ADD COLUMN paused INTEGER CHECK (paused IS NULL OR paused IN (0, 1))",
 )
-"""Migration 21: whether each **Display** uses the linked settings, and its own **mode**, interval and paused
-for when it does not. A linked row's own settings are NULL, so nothing stale waits there; unlinking copies the
-linked ones in. Every row found becomes linked, as every **Display** behaved before. Later settings of a
-**Display**'s own (the static **Favourite**, the **Match**, random's seed) join as columns the same way.
+"""Migration 21: whether each **Display** uses the **Linked settings**, and its own **mode**, interval and
+paused for when it does not. A linked row's own settings are NULL, so nothing stale waits there; unlinking
+copies the linked ones in. Every row found becomes linked, as every **Display** behaved before. Later
+settings of a **Display**'s own (the static **Favourite**, the **Match**, random's seed) join as columns the
+same way.
 """
 
 

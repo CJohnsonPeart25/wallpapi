@@ -28,7 +28,9 @@
     <label for="display-{{ number }}-interval">Change every</label>
     <select id="display-{{ number }}-interval" name="interval">
       {%- for value, label in interval_choices %}
-      <option value="{{ value }}"{% if value == row.interval | string %} selected{% endif %}>{{ label }}</option>
+      <option value="{{ value }}"{% if value == row.interval | string %} selected{% endif %}>
+        {{- label -}}
+      </option>
       {%- endfor %}
     </select>
     <p>{% if row.paused %}Paused: holds its picture.{% else %}Rotating.{% endif %}</p>

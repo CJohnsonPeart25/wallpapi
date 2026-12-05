@@ -39,8 +39,9 @@ documented `S_FALSE`; the adapter leaves out either, and an empty one.
 
 **The rotation walks a ring on one shared tick, and stores no ring.** Every **Display** is due when its
 interval has come; all due at one **tick** change on it, and the next change steps on whole intervals from
-one anchor every **Display** shares (ADR 0035), so a late **tick** never puts one out of step. The ring is rebuilt from the **Favourites** whenever a **Display**
-changes, so a **Favourite** added or overturned joins or leaves it at once; the `displays` table (migration
+one anchor every **Display** shares (ADR 0035), so a late **tick** never puts one out of step. The ring is
+rebuilt from the **Favourites** whenever a **Display** changes, so a **Favourite** added or overturned joins
+or leaves it at once; the `displays` table (migration
 20) keeps each **Display**'s picture, that picture's date added and its next change, so a picture that has
 left the ring is put back at its own place for the walk. Date added is a **Favourite**'s deciding
 **Judgement**'s time, read from the one resolution fragment by the one reader of **Favourites** (invariant

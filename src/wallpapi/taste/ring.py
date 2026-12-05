@@ -16,8 +16,8 @@ from enum import StrEnum
 
 
 class Mode(StrEnum):
-    """How a **Display**'s ring is ordered: one builder each. The value is how a setting and a `displays` row
-    store it."""
+    """How a **Display**'s **ring** is ordered: one builder each. The value is how a setting and a `displays`
+    row store it."""
 
     DATE_ADDED = "date_added"
 

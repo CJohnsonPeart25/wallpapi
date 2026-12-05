@@ -13,9 +13,9 @@ carries on from where it sat. A **Favourite** is available when its recorded **L
 disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
-A **Display** is linked or has settings of its own (ADR 0035). Linked, it uses the linked settings, the
+A **Display** is linked or has settings of its own (ADR 0035). Linked, it uses the **Linked settings**, the
 `rotation_mode`, `rotation_interval` and `rotation_paused` settings, and its row holds none of its own. A
-**Display** seen for the first time is linked. Unlinking copies the linked settings into each row, so
+**Display** seen for the first time is linked. Unlinking copies the **Linked settings** into each row, so
 nothing changes on screen; relinking clears them. A **Display** that is not attached is skipped, and its row,
 settings and all, waits for it.
 
@@ -173,8 +173,8 @@ class Rotation:
         write.execute("UPDATE displays SET paused = 0 WHERE linked = 0")
 
     def unlink_all(self, write: sqlite3.Connection) -> None:
-        """Give every linked **Display** settings of its own: a copy of the linked ones, its schedule left as
-        it is, so nothing on screen changes at the switch."""
+        """Give every linked **Display** settings of its own: a copy of the **Linked settings**, its schedule
+        left as it is, so nothing on screen changes at the switch."""
         linked = settings.get(write)
         write.execute(
             "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ? WHERE linked = 1",
@@ -182,10 +182,10 @@ class Rotation:
         )
 
     def link_all(self, write: sqlite3.Connection) -> None:
-        """Put every unlinked **Display** back on the linked settings, its own cleared. Its schedule takes
-        the linked paused: held while the linked settings are paused; given one on the shared schedule if it
-        was paused on its own while they run; otherwise kept, so a different interval applies after its next
-        change, as a new interval does."""
+        """Put every unlinked **Display** back on the **Linked settings**, its own cleared. Its schedule takes
+        the linked paused: held while the **Linked settings** are paused; given one on the shared schedule if
+        it was paused on its own while they run; otherwise kept, so a different interval applies after its
+        next change, as a new interval does."""
         linked = settings.get(write)
         resumed = _following(self._clock.now(), dt.timedelta(seconds=linked.rotation_interval))
         write.execute(_LINK, (int(linked.rotation_paused), iso_utc(resumed)))
@@ -324,7 +324,7 @@ def _record(
 ) -> None:
     """Every attached **Display**'s position, size and last seen, and each changed one's picture and next
     change, in the one write. A paused **Display** gets no next change. A next change that is no longer what
-    the **tick** read was moved by a request while it showed (a Next, a Pause, a Resume), and is kept
+    the **tick** read was moved by a request while it showed (a **Next**, a **Pause**, a Resume), and is kept
     (vjs.19)."""
     seen = iso_utc(now)
     write.executemany(
@@ -381,7 +381,7 @@ ON CONFLICT (id) DO UPDATE SET
     x = excluded.x, y = excluded.y, width = excluded.width, height = excluded.height,
     last_seen_at = excluded.last_seen_at
 """
-"""A new **Display** comes in linked, by the column's default: it takes the linked settings."""
+"""A new **Display** comes in linked, by the column's default: it takes the **Linked settings**."""
 
 
 def _moment(stored: object) -> dt.datetime:

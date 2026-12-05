@@ -39,8 +39,8 @@ interval. The cost, accepted: the picture Next chose can show for less than an i
 
 **Linking is per Display.** Each `displays` row is linked or holds a **mode**, interval and paused of its own
 (migration 21). A linked row holds none of its own and uses the **Linked settings**, which stay the
-`rotation_mode`, `rotation_interval` and `rotation_paused` settings. The Link Displays switch is not a setting:
-it acts on every row, and shows on while every remembered **Display** is linked, so on with none. A
+`rotation_mode`, `rotation_interval` and `rotation_paused` settings. The Link Displays switch is not a
+setting: it acts on every row, and shows on while every remembered **Display** is linked, so on with none. A
 **Display** seen for the first time is linked. Unlinking copies the **Linked settings** into each row and
 leaves its schedule alone, so nothing on screen changes at the switch. Relinking clears each row's own
 settings, and its schedule takes the linked paused: held while it is on, put on the grid if the row was
@@ -81,12 +81,12 @@ second at :59.5.
 **Local midnight as the anchor.** Rejected: daylight saving moves it by an hour twice a year, which breaks the
 whole-interval arithmetic.
 
-**One `link_displays` setting as the truth.** Rejected: wallpapi-vjs.4 unlinks one **Display** while the others
-stay linked, so a global flag would need per-row state beside it, and a rule for which of the two wins.
+**One `link_displays` setting as the truth.** Rejected: wallpapi-vjs.4 unlinks one **Display** while the
+others stay linked, so a global flag would need per-row state beside it, and a rule for which of the two wins.
 
-**Keep a row's own settings while linked, and restore them on unlink.** Rejected: a **Display** never unlinked
-has nothing to restore, so unlinking would need two behaviours, and the desktop would jump to settings the user
-may have forgotten.
+**Keep a row's own settings while linked, and restore them on unlink.** Rejected: a **Display** never
+unlinked has nothing to restore, so unlinking would need two behaviours, and the desktop would jump to
+settings the user may have forgotten.
 
 **Hold a Display back after absence until its next grid point.** Rejected: the operating system may have shown
 something else on that monitor meanwhile, and changing at once makes the screen match the row.

@@ -249,7 +249,7 @@ def resume_rotation(modules: Modules) -> Settings:
 
 
 def link_displays(modules: Modules, linked: bool) -> None:
-    """The Link Displays switch: every **Display** on the linked settings, or each on a copy of its own
+    """The Link Displays switch: every **Display** on the **Linked settings**, or each on a copy of its own
     (ADR 0035)."""
     with storage.write(modules.connect()) as write:
         if linked:
