@@ -84,6 +84,19 @@ def _next_interval(rig: RotationRig) -> None:
     _tick(rig)
 
 
+def _seconds_to_grid(rig: RotationRig, interval: int = INTERVAL) -> float:
+    """Seconds from now to the next moment that is whole intervals from the Unix epoch: the shared schedule
+    every **Display** on that interval changes on."""
+    elapsed = rig.library.clock.now().timestamp()
+    return interval - elapsed % interval
+
+
+def _to_grid(rig: RotationRig) -> None:
+    """Move the clock to the next point on the shared schedule and tick."""
+    rig.library.clock.advance(_seconds_to_grid(rig))
+    _tick(rig)
+
+
 def _pause(rig: RotationRig) -> None:
     """Pause for all, as the workflow does: the setting and every **Display**'s schedule in one write."""
     with storage.write(rig.library.connection) as write:
@@ -121,7 +134,7 @@ def test_displays_due_on_one_tick_change_together_and_not_before(rig: RotationRi
     _favourite(rig, "wp0001", "wp0002")
     _tick(rig)
 
-    rig.library.clock.advance(INTERVAL - 1)
+    rig.library.clock.advance(_seconds_to_grid(rig) - 1)
     _tick(rig)
     assert len(rig.desktop.shown) == 2, "nothing is due a second early"
 
@@ -136,17 +149,47 @@ def test_displays_due_on_one_tick_change_together_and_not_before(rig: RotationRi
 
 
 def test_a_late_tick_keeps_the_schedule_on_whole_intervals(rig: RotationRig) -> None:
-    """The next change is one interval on from when it was due, not from when the **tick** ran, so a slow
-    tick never pushes a **Display** out of step with the others."""
+    """The next change is the next point on the shared schedule, not one interval from when the **tick**
+    ran, so a slow tick never pushes a **Display** out of step with the others."""
     _favourite(rig, "wp0001", "wp0002", "wp0003")
     _tick(rig)
 
-    rig.library.clock.advance(INTERVAL + 13)
+    rig.library.clock.advance(_seconds_to_grid(rig) + 13)
     _tick(rig)
     rig.library.clock.advance(INTERVAL - 13)
     _tick(rig)
 
     assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_a_display_attached_late_changes_with_the_others_on_the_shared_schedule(rig: RotationRig) -> None:
+    """Its first picture shows at once, and its next change is the others' (vjs.18), not one interval from
+    when it was attached."""
+    rig.desktop.attached.remove(RIGHT)
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    rig.library.clock.advance(_seconds_to_grid(rig) - 7)
+    rig.desktop.attached.append(RIGHT)
+    _tick(rig)
+    assert _shown(rig, RIGHT) == ["wp0001"]
+
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_a_display_refused_and_retried_a_tick_later_changes_with_the_others(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    rig.desktop.failing.add(RIGHT.id)
+    _tick(rig)
+
+    rig.desktop.failing.clear()
+    rig.library.clock.advance(1)
+    _tick(rig)
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
 
 
 def test_nothing_is_shown_until_a_favourite_is_available_and_then_at_once(rig: RotationRig) -> None:
@@ -301,16 +344,17 @@ def test_a_pause_that_lands_in_the_middle_of_a_tick_still_holds(rig: RotationRig
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
 
 
-def test_resume_restarts_every_display_one_interval_from_the_press(rig: RotationRig) -> None:
-    """Not from the old schedule: the picture held gets its full interval again."""
+def test_resume_puts_every_display_back_on_the_shared_schedule(rig: RotationRig) -> None:
+    """Its next change is the first point on the schedule after the press, however short that leaves the
+    picture held (Cameron's ruling on vjs.18), and from then on it changes with the others."""
     _favourite(rig, "wp0001", "wp0002", "wp0003")
     _tick(rig)
     _pause(rig)
-    rig.library.clock.advance(2 * INTERVAL + 7)
+    rig.library.clock.advance(2 * INTERVAL + _seconds_to_grid(rig) - 3)
     _tick(rig)
 
     _resume(rig)
-    rig.library.clock.advance(INTERVAL - 1)
+    rig.library.clock.advance(2)
     _tick(rig)
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"], "nothing is due a second early"
 
@@ -321,21 +365,21 @@ def test_resume_restarts_every_display_one_interval_from_the_press(rig: Rotation
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
 
 
-def test_next_moves_every_display_on_at_the_next_tick_and_restarts_its_interval_from_the_press(
+def test_next_moves_every_display_on_at_the_next_tick_and_keeps_it_on_the_shared_schedule(
     rig: RotationRig,
 ) -> None:
-    """The **tick** that shows it comes up to a second after the press; the interval runs from the press."""
+    """The **tick** that shows it comes up to a second after the press; its next change is the first point on
+    the schedule after that, not one interval from the press (Cameron's ruling on vjs.18)."""
     _favourite(rig, "wp0001", "wp0002", "wp0003")
     _tick(rig)
-    rig.library.clock.advance(7)
+    rig.library.clock.advance(_seconds_to_grid(rig) - 9)
 
     _press_next(rig)
     rig.library.clock.advance(0.5)
     _tick(rig)
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
 
-    rig.library.clock.advance(INTERVAL - 0.5)
-    _tick(rig)
+    _to_grid(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
 

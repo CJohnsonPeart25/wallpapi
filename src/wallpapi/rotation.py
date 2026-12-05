@@ -2,7 +2,8 @@
 
 The rotation loop calls `Rotation.tick` about once a second. A **Display** is due when it is new, shows
 nothing yet, or its next change has come; every **Display** due at a **tick** changes on it, together, and
-its next change is set whole intervals on from when it was due, so a late **tick** never puts it out of step.
+its next change is the next point on one shared schedule, whole intervals from a fixed anchor, so neither a
+late **tick**, a late attach nor a Next puts it out of step (ADR 0035).
 A **tick** with nothing due asks the **Desktop** for its **Displays** and reads two small tables, and writes
 nothing.
 
@@ -14,7 +15,8 @@ disk; the walk passes over one that is not, and a **Display** with nothing avail
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
 **Next**, **Pause** and Resume act on every **Display** by writing its row, on the caller's write handle:
-Next makes each due at that moment, Pause clears each next change, Resume sets each one interval on. Only
+Next makes each due at that moment, Pause clears each next change, Resume puts each back on the shared
+schedule. Only
 the rotation's thread calls the **Desktop**, so Next shows on the following **tick**, within a second, and
 a web request never makes a COM call. The **tick** reads `rotation_paused` again inside its write, so a
 Pause that lands while it is showing is not undone by a next change it worked out before.
@@ -98,7 +100,7 @@ class Rotation:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
                 # never showed anything stays due, so a first **Favourite** shows at once.
                 if was.current is not None:
-                    changed[display.id] = _Held(was.current, _following(was, now, interval))
+                    changed[display.id] = _Held(was.current, _following(now, interval))
                 continue
             assert picked.path is not None
             try:
@@ -106,7 +108,7 @@ class Rotation:
             except DesktopError:
                 continue
             shown = Added(picked.wallpaper_id, picked.added_at)
-            changed[display.id] = _Held(shown, _following(was, now, interval))
+            changed[display.id] = _Held(shown, _following(now, interval))
         with storage.write(connection) as write:
             # Read again inside the write: a Pause that landed while this tick was showing still holds.
             if settings.get(write).rotation_paused:
@@ -115,8 +117,8 @@ class Rotation:
 
     def next_all(self, write: sqlite3.Connection) -> None:
         """Make every **Display** due now. The **tick** shows each its next available picture within a
-        second, and steps its next change on from this moment, so the interval runs from the press. Only the
-        rotation's thread calls the **Desktop**. A paused **Display** moves on and stays paused."""
+        second, and its next change is the next point on the shared schedule, however soon (ADR 0035). Only
+        the rotation's thread calls the **Desktop**. A paused **Display** moves on and stays paused."""
         write.execute(
             "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
             (iso_utc(self._clock.now()),),
@@ -128,13 +130,13 @@ class Rotation:
         write.execute("UPDATE displays SET next_change_at = NULL")
 
     def resume_all(self, write: sqlite3.Connection) -> None:
-        """Restart every **Display**'s schedule from this moment: its next change one interval on, so the
-        picture it holds gets its full time. One that shows nothing yet stays due. The caller clears
-        `rotation_paused` in the same write."""
+        """Put every **Display** back on the shared schedule: its next change is the next point on it after
+        this moment (ADR 0035). One that shows nothing yet stays due. The caller clears `rotation_paused` in
+        the same write."""
         interval = dt.timedelta(seconds=settings.get(write).rotation_interval)
         write.execute(
             "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
-            (iso_utc(self._clock.now() + interval),),
+            (iso_utc(_following(self._clock.now(), interval)),),
         )
 
 
@@ -166,13 +168,17 @@ def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) 
     return None
 
 
-def _following(was: _Held, now: dt.datetime, interval: dt.timedelta) -> dt.datetime:
-    """The first moment after `now` that is whole intervals on from when this change was due; one interval
-    from now for a **Display** with no schedule yet."""
-    if was.next_change_at is None:
-        return now + interval
-    late = now - was.next_change_at
-    return was.next_change_at + interval * (late // interval + 1)
+_ANCHOR = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+"""Where every **Display**'s schedule is counted from: the Unix epoch, in UTC (ADR 0035). Each listed interval
+divides a day and the next one up, so **Displays** on any two meet whenever the longer falls due, and all meet
+at midnight UTC. Local midnight would move with daylight saving and break the whole intervals."""
+
+
+def _following(now: dt.datetime, interval: dt.timedelta) -> dt.datetime:
+    """The first moment after `now` that is whole intervals from the anchor: the shared schedule. The same
+    for a change that was due, a late **tick**, a first picture, Next and Resume, so every **Display** on one
+    interval changes on the same **tick** however it got there (ADR 0035)."""
+    return _ANCHOR + interval * ((now - _ANCHOR) // interval + 1)
 
 
 def _record(
