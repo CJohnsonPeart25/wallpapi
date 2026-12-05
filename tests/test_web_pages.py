@@ -574,6 +574,27 @@ def test_linked_displays_show_the_switch_on_and_unlinked_ones_a_row_each_of_thei
     ]
 
 
+def test_the_link_switch_is_on_with_no_display_remembered_and_off_while_any_is_unlinked(
+    db_path: Path,
+) -> None:
+    """On by default (story 44). A **Display** seen for the first time while the others are unlinked comes
+    in linked, so the switch is off with a row for each unlinked one only: switching it on links them all."""
+    harness = make_harness(db_path, displays=(LEFT,))
+
+    with serving(harness) as client:
+        none_remembered = _displays_article(client)
+        harness.modules.rotation.tick(harness.connect())
+        workflows.link_displays(harness.modules, False)
+        harness.desktop.attached.append(RIGHT)
+        harness.modules.rotation.tick(harness.connect())
+        mixed = _displays_article(client)
+
+    assert re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", none_remembered)
+    assert not re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", mixed)
+    assert """hx-vals='{"linked": "on"}'""" in mixed
+    assert re.findall(r'data-rotation-display="([^"]+)"', mixed) == [LEFT.id]
+
+
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(
     db_path: Path, tmp_path: Path
 ) -> None:
