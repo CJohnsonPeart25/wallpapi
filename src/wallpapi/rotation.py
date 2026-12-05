@@ -106,6 +106,15 @@ class Rotation:
                 changed = {key: _Held(row.current, None) for key, row in changed.items()}
             _record(write, attached, changed, now)
 
+    def next_all(self, write: sqlite3.Connection) -> None:
+        """Make every **Display** due now. The **tick** shows each its next available picture within a
+        second, and steps its next change on from this moment, so the interval runs from the press. Only the
+        rotation's thread calls the **Desktop**. A paused **Display** moves on and stays paused."""
+        write.execute(
+            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
+            (iso_utc(self._clock.now()),),
+        )
+
     def pause_all(self, write: sqlite3.Connection) -> None:
         """Hold every **Display**'s picture: none has a next change. The caller stores `rotation_paused` in
         the same write, so a **Display** that changes while paused gets no next change either."""

@@ -98,6 +98,12 @@ def _resume(rig: RotationRig) -> None:
         rig.rotation.resume_all(write)
 
 
+def _press_next(rig: RotationRig) -> None:
+    """Next for all, as the workflow does: it changes no setting."""
+    with storage.write(rig.library.connection) as write:
+        rig.rotation.next_all(write)
+
+
 def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
@@ -313,3 +319,47 @@ def test_resume_restarts_every_display_one_interval_from_the_press(rig: Rotation
     _next_interval(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_next_moves_every_display_on_at_the_next_tick_and_restarts_its_interval_from_the_press(
+    rig: RotationRig,
+) -> None:
+    """The **tick** that shows it comes up to a second after the press; the interval runs from the press."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    rig.library.clock.advance(7)
+
+    _press_next(rig)
+    rig.library.clock.advance(0.5)
+    _tick(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+    rig.library.clock.advance(INTERVAL - 0.5)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_next_passes_over_a_favourite_whose_file_is_missing(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _favourite(rig, "wp0002", on_disk=False)
+    _favourite(rig, "wp0003")
+    _tick(rig)
+
+    _press_next(rig)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0003"]
+
+
+def test_next_while_paused_moves_every_display_on_and_stays_paused(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _pause(rig)
+
+    _press_next(rig)
+    _tick(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
