@@ -90,6 +90,7 @@ REFUSALS = [
     # Intervals outside the list would never meet the others on the shared tick.
     *[("rotation_interval", bad, Reason.NOT_A_CHOICE) for bad in ("15", "1800.0", "half an hour", "")],
     *[("rotation_paused", bad, Reason.NOT_A_CHOICE) for bad in ("yes", "true", "1", "")],
+    *[("rotation_mode", bad, Reason.NOT_A_CHOICE) for bad in ("journey", "Date added", "")],
 ]
 
 
@@ -296,7 +297,7 @@ def test_the_form_is_the_table_grouped_by_section_in_declaration_order() -> None
         ("Pool", ["pool_target_size", "api_calls_per_minute"]),
         ("Scoring", ["similarity_radius", "similarity_decay"]),
         ("Thumbnails", ["thumbnail_cache_max_mb"]),
-        ("Rotation", ["rotation", "rotation_interval"]),
+        ("Rotation", ["rotation", "rotation_mode", "rotation_interval"]),
     ]
     assert [section.intro is not None for section, _ in sections] == [False, True, False, True, False, True]
 
@@ -317,9 +318,10 @@ def test_every_form_field_says_how_the_form_shows_it() -> None:
         "similarity_decay": "0.1",
         "thumbnail_cache_max_mb": "1",
         "rotation": None,
+        "rotation_mode": None,
         "rotation_interval": None,
     }
-    assert choices == {"rotation", "rotation_interval"}
+    assert choices == {"rotation", "rotation_mode", "rotation_interval"}
     assert all(field.label and field.help for field in settings.FORM_FIELDS)
 
 

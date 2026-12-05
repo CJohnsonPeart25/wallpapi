@@ -12,6 +12,14 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Mode(StrEnum):
+    """How a **Display**'s ring is ordered: one builder each. The value is how a setting and a `displays` row
+    store it."""
+
+    DATE_ADDED = "date_added"
 
 
 @dataclass(frozen=True, slots=True)

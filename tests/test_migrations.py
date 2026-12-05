@@ -728,7 +728,7 @@ def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> N
     with raw_connection(db_path) as connection:
         storage.migrate(connection, to=19)
 
-        storage.migrate(connection)
+        storage.migrate(connection, to=20)
 
         columns = [str(row["name"]) for row in connection.execute("PRAGMA table_info(displays)")]
         assert columns == [
@@ -746,4 +746,29 @@ def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> N
         stored = dict(
             connection.execute("SELECT key, value FROM settings WHERE key LIKE 'rotation%'").fetchall()
         )
-    assert stored == {"rotation": "on", "rotation_interval": "1800", "rotation_paused": "off"}
+    assert stored == {
+        "rotation": "on",
+        "rotation_interval": "1800",
+        "rotation_paused": "off",
+        "rotation_mode": "date_added",
+    }
+
+
+def test_migration_21_links_every_display_it_finds_with_no_settings_of_its_own(db_path: Path) -> None:
+    """Before it every **Display** used the one set of rotation settings, so each row becomes linked, its own
+    mode, interval and paused empty, and its picture and schedule untouched."""
+    with raw_connection(db_path) as connection:
+        storage.migrate(connection, to=20)
+        connection.execute(
+            "INSERT INTO displays (id, x, y, width, height, last_seen_at, current_wallpaper_id, "
+            "current_added_at, next_change_at) VALUES ('LEFT', 0, 0, 1920, 1080, ?, 'wp0001', ?, ?)",
+            ("2026-12-05T10:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-05T10:30:00+00:00"),
+        )
+
+        storage.migrate(connection)
+
+        row = connection.execute(
+            "SELECT linked, mode, interval_seconds, paused, current_wallpaper_id, next_change_at "
+            "FROM displays"
+        ).fetchone()
+    assert tuple(row) == (1, None, None, None, "wp0001", "2026-12-05T10:30:00+00:00")

@@ -17,7 +17,7 @@ from wallpapi import evidence_log, settings
 from wallpapi.taste.judgement import Judgement, Shown, instant
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, LegacyEntry, LegacyTileResponse
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 """The last numbered step. Steps apply by number, in order, so the numbers stay contiguous."""
 
 
@@ -233,6 +233,8 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         (_shapes_from_filters, *seed_settings),
         # 20: the **Displays** the rotation has seen, and the rotation settings (ADR 0033).
         ((_CREATE_DISPLAYS, ()), *seed_settings),
+        # 21: each **Display** linked or with settings of its own (ADR 0035), and the linked **mode**.
+        (*((statement, ()) for statement in _MIGRATION_21), *seed_settings),
     )
 
 
@@ -666,6 +668,19 @@ CREATE TABLE displays (
 was. The OS's id (a device path on Windows), its last position and pixel size, the picture it shows with
 that picture's date added when it was shown, and when its next change is due. Only `rotation.py` reads or
 writes it. No foreign key on the picture: a **Display** keeps showing what it shows whatever the log says.
+"""
+
+
+_MIGRATION_21 = (
+    "ALTER TABLE displays ADD COLUMN linked INTEGER NOT NULL DEFAULT 1 CHECK (linked IN (0, 1))",
+    "ALTER TABLE displays ADD COLUMN mode TEXT",
+    "ALTER TABLE displays ADD COLUMN interval_seconds INTEGER",
+    "ALTER TABLE displays ADD COLUMN paused INTEGER CHECK (paused IS NULL OR paused IN (0, 1))",
+)
+"""Migration 21: whether each **Display** uses the linked settings, and its own **mode**, interval and paused
+for when it does not. A linked row's own settings are NULL, so nothing stale waits there; unlinking copies the
+linked ones in. Every row found becomes linked, as every **Display** behaved before. Later settings of a
+**Display**'s own (the static **Favourite**, the **Match**, random's seed) join as columns the same way.
 """
 
 

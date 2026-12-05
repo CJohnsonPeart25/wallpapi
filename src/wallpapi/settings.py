@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Final, NoReturn, Self, cast, overload
 
 from wallpapi.model import Mix
+from wallpapi.taste.ring import Mode
 from wallpapi.taste.shape import Shape, ratio_value
 
 MIN_BATCH_SIZE = 1
@@ -380,6 +381,9 @@ whenever the longer one falls due, on the shared **tick**."""
 DEFAULT_ROTATION_INTERVAL = 1800
 """Half an hour, as Windows' own slideshow starts."""
 
+ROTATION_MODES: Final = ((Mode.DATE_ADDED, "Date added"),)
+"""The **modes** a **Display** can take, each with its label. Static, random and journey join date added."""
+
 
 def _whole(
     *,
@@ -730,6 +734,15 @@ class Settings:
         section=_ROTATION,
         label="Rotate wallpapers",
         help="On by default. Every display steps through your favourites in the order you added them.",
+    )
+    rotation_mode = _choice(
+        default=Mode.DATE_ADDED,
+        options=ROTATION_MODES,
+        message="Choose one of the listed modes.",
+        section=_ROTATION,
+        label="Mode",
+        help="How each display walks your favourites. Date added goes from the oldest to the newest, then "
+        "round again.",
     )
     rotation_interval = _choice(
         default=DEFAULT_ROTATION_INTERVAL,
