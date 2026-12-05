@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -336,7 +336,8 @@ class FakeDesktop:
     """A **Desktop** that reports the **Displays** a test attaches and records what it is asked to do.
 
     `failing` names **Displays** whose show raises `DesktopError`, as a refused COM call does. `shown_any` is
-    set on every show, for the one test that waits on the rotation's thread.
+    set on every show, for the one test that waits on the rotation's thread. `while_showing`, when set, runs
+    once on the next show, for a test that lands a request in the middle of a **tick**.
     """
 
     def __init__(self, *displays: Display) -> None:
@@ -345,6 +346,7 @@ class FakeDesktop:
         self.fit_modes: list[FitMode] = []
         self.failing: set[str] = set()
         self.shown_any = threading.Event()
+        self.while_showing: Callable[[], None] | None = None
 
     def displays(self) -> tuple[Display, ...]:
         return tuple(self.attached)
@@ -357,6 +359,9 @@ class FakeDesktop:
             raise DesktopError(f"refused to show {path} on {display_id}")
         self.shown.append((display_id, path))
         self.shown_any.set()
+        during, self.while_showing = self.while_showing, None
+        if during is not None:
+            during()
 
     def shown_on(self, display_id: str) -> list[str]:
         """The file names shown on one **Display**, in order."""

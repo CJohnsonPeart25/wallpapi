@@ -273,3 +273,16 @@ def test_a_display_attached_while_paused_shows_its_first_picture_and_then_holds(
         _next_interval(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_a_pause_that_lands_in_the_middle_of_a_tick_still_holds(rig: RotationRig) -> None:
+    """The **tick** reads the settings, shows, then writes: a Pause pressed between its read and its write
+    must not be undone by a next change worked out before it."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    rig.desktop.while_showing = lambda: _pause(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
