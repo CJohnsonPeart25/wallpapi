@@ -91,6 +91,13 @@ def _pause(rig: RotationRig) -> None:
         rig.rotation.pause_all(write)
 
 
+def _resume(rig: RotationRig) -> None:
+    """Resume for all, as the workflow does."""
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, rotation_paused="off"), settings.Settings)
+        rig.rotation.resume_all(write)
+
+
 def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
@@ -286,3 +293,23 @@ def test_a_pause_that_lands_in_the_middle_of_a_tick_still_holds(rig: RotationRig
         _next_interval(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_resume_restarts_every_display_one_interval_from_the_press(rig: RotationRig) -> None:
+    """Not from the old schedule: the picture held gets its full interval again."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _pause(rig)
+    rig.library.clock.advance(2 * INTERVAL + 7)
+    _tick(rig)
+
+    _resume(rig)
+    rig.library.clock.advance(INTERVAL - 1)
+    _tick(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"], "nothing is due a second early"
+
+    rig.library.clock.advance(1)
+    _tick(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]

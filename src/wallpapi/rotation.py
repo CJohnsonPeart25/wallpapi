@@ -111,6 +111,16 @@ class Rotation:
         the same write, so a **Display** that changes while paused gets no next change either."""
         write.execute("UPDATE displays SET next_change_at = NULL")
 
+    def resume_all(self, write: sqlite3.Connection) -> None:
+        """Restart every **Display**'s schedule from this moment: its next change one interval on, so the
+        picture it holds gets its full time. One that shows nothing yet stays due. The caller clears
+        `rotation_paused` in the same write."""
+        interval = dt.timedelta(seconds=settings.get(write).rotation_interval)
+        write.execute(
+            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
+            (iso_utc(self._clock.now() + interval),),
+        )
+
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
     return {
