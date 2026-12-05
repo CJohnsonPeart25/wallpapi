@@ -77,8 +77,8 @@ Design intent no test can hold. Numbers are stable and never reused, because ADR
   then `os.replace`.
 - **12. Every wait is cancellable**: `stop_event.wait(n)`, never `time.sleep(n)`, and the HTTP timeout below
   the shutdown join timeout, or shutdown hangs on a thread stuck mid-request. Covers: `background.py`, the
-  loops in `pool.py`, `similarity.py` and `thumbnails.py`, the HTTP timeouts in `wallhaven.py`, `library.py`
-  and `similarity.py`, and the join timeouts `compose.py` passes.
+  loops in `pool.py`, `similarity.py`, `thumbnails.py` and `rotation.py`, the HTTP timeouts in
+  `wallhaven.py`, `library.py` and `similarity.py`, and the join timeouts `compose.py` passes.
 - **14. Modules have their own seams.** Every module exposes a small interface taking a connection and its
   collaborators; `taste/` takes data, not a connection, and is tested with plain data. Tests build one
   module with a real in-memory database and fake only the external collaborator it talks to: the Wallhaven
