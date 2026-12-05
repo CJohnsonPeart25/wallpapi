@@ -3,9 +3,8 @@
 The rotation loop calls `Rotation.tick` about once a second. A **Display** is due when it is new, shows
 nothing yet, or its next change has come; every **Display** due at a **tick** changes on it, together, and
 its next change is the next point on one shared schedule, whole intervals from a fixed anchor, so neither a
-late **tick**, a late attach nor a Next puts it out of step (ADR 0035).
-A **tick** with nothing due asks the **Desktop** for its **Displays** and reads two small tables, and writes
-nothing.
+late **tick**, a late attach, a return after absence nor a Next puts it out of step (ADR 0035). A **tick**
+with nothing due asks the **Desktop** for its **Displays** and reads two small tables, and writes nothing.
 
 The ring is never stored: it is rebuilt from the **Favourites** whenever a **Display** changes, so one added
 or overturned joins or leaves it at once. The `displays` row keeps the picture shown and its date added when
@@ -14,16 +13,21 @@ carries on from where it sat. A **Favourite** is available when its recorded **L
 disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
-**Next**, **Pause** and Resume act on every **Display** by writing its row, on the caller's write handle:
-Next makes each due at that moment, Pause clears each next change, Resume puts each back on the shared
-schedule. Only
-the rotation's thread calls the **Desktop**, so Next shows on the following **tick**, within a second, and
-a web request never makes a COM call. The **tick** reads `rotation_paused` again inside its write, so a
-Pause that lands while it is showing is not undone by a next change it worked out before.
+A **Display** is linked or has settings of its own (ADR 0035). Linked, it uses the linked settings, the
+`rotation_mode`, `rotation_interval` and `rotation_paused` settings, and its row holds none of its own. A
+**Display** seen for the first time is linked. Unlinking copies the linked settings into each row, so
+nothing changes on screen; relinking clears them. A **Display** that is not attached is skipped, and its row,
+settings and all, waits for it.
 
-Every **Display** uses the one set of rotation settings and walks date added; it records nothing in the
-**Evidence log**. Only this module reads or writes `displays`, in a short write of its own or the
-caller's (ADR 0033).
+**Next**, **Pause** and Resume act by writing rows, on the caller's write handle: for all **Displays**, or
+for one unlinked **Display**. Next makes a **Display** due at that moment, Pause clears its next change,
+Resume puts it back on the shared schedule. Only the rotation's thread calls the **Desktop**, so Next shows
+on the following **tick**, within a second, and a web request never makes a COM call. The **tick**'s write
+keeps a next change a request moved while it was showing, and holds every paused **Display**, as the row and
+the settings stand inside that write.
+
+It records nothing in the **Evidence log**. Only this module reads or writes `displays`, in a short write of
+its own or the caller's (ADR 0033).
 """
 
 from __future__ import annotations
@@ -37,8 +41,9 @@ from dataclasses import dataclass
 from wallpapi import library, settings, storage
 from wallpapi.desktop import Desktop, DesktopError, Display
 from wallpapi.library import FavouriteFile
+from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
-from wallpapi.taste.ring import Added, date_added, onward
+from wallpapi.taste.ring import Added, Mode, date_added, onward
 
 THREAD_NAME = "wallpapi-rotation"
 
@@ -51,14 +56,33 @@ most (invariant 12)."""
 
 
 @dataclass(frozen=True, slots=True)
+class DisplayRow:
+    """One remembered **Display**, attached or not, as the settings page lists it: its id, last position and
+    pixel size, and whether it is linked. Its own **mode**, interval in seconds and paused are `None` while
+    it is linked."""
+
+    id: str
+    x: int
+    y: int
+    width: int
+    height: int
+    linked: bool
+    mode: Mode | None
+    interval: int | None
+    paused: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class _Held:
-    """A **Display**'s row: what it shows, with that picture's date added when it was shown, and when its next
-    change is due. `stored_next` is that next change as the row held it when read, for the **tick**'s write to
-    tell whether a request has moved it since (vjs.19); a row the **tick** works out has none."""
+    """A **Display**'s row as the **tick** reads it: what it shows, with that picture's date added when it was
+    shown, when its next change is due, and its own interval (`None` while linked). `stored_next` is that next
+    change as the row held it when read, for the **tick**'s write to tell whether a request has moved it since
+    (vjs.19); a row the **tick** works out has none."""
 
     current: Added | None
     next_change_at: dt.datetime | None
     stored_next: str | None = None
+    own_interval: int | None = None
 
     def due(self, now: dt.datetime) -> bool:
         if self.current is None:
@@ -93,10 +117,10 @@ class Rotation:
         if not due:
             return
         favourites = library.favourite_files(connection, chosen.library_path)
-        interval = dt.timedelta(seconds=chosen.rotation_interval)
         changed: dict[str, _Held] = {}
         for display in due:
             was = held.get(display.id, _NEW)
+            interval = dt.timedelta(seconds=was.own_interval or chosen.rotation_interval)
             picked = _next_available(favourites, was.current)
             if picked is None:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
@@ -112,11 +136,9 @@ class Rotation:
             shown = Added(picked.wallpaper_id, picked.added_at)
             changed[display.id] = _Held(shown, _following(now, interval))
         with storage.write(connection) as write:
-            # Read again inside the write: a Pause that landed while this tick was showing still holds, and so
-            # does a Display that was new when read.
-            if settings.get(write).rotation_paused:
-                changed = {key: _Held(row.current, None) for key, row in changed.items()}
-            _record(write, attached, held, changed, now)
+            # Read again inside the write: a Pause that landed while this tick was showing still holds, and
+            # so does a Display that was new when read.
+            _record(write, attached, held, changed, now, linked_paused=settings.get(write).rotation_paused)
 
     def next_all(self, write: sqlite3.Connection) -> None:
         """Make every **Display** due now. The **tick** shows each its next available picture within a
@@ -128,19 +150,123 @@ class Rotation:
         )
 
     def pause_all(self, write: sqlite3.Connection) -> None:
-        """Hold every **Display**'s picture: none has a next change. The caller stores `rotation_paused` in
-        the same write, so a **Display** that changes while paused gets no next change either."""
-        write.execute("UPDATE displays SET next_change_at = NULL")
+        """Hold every **Display**'s picture: none has a next change, and each unlinked one is paused. The
+        caller stores `rotation_paused` in the same write, which holds the linked ones."""
+        write.execute("UPDATE displays SET next_change_at = NULL, paused = CASE WHEN linked = 0 THEN 1 END")
 
     def resume_all(self, write: sqlite3.Connection) -> None:
-        """Put every **Display** back on the shared schedule: its next change is the next point on it after
-        this moment (ADR 0035). One that shows nothing yet stays due. The caller clears `rotation_paused` in
-        the same write."""
-        interval = dt.timedelta(seconds=settings.get(write).rotation_interval)
-        write.execute(
-            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
-            (iso_utc(_following(self._clock.now(), interval)),),
+        """Put every **Display** back on the shared schedule of its interval: its next change is the next
+        point on it after this moment (ADR 0035). One that shows nothing yet stays due. The caller clears
+        `rotation_paused` in the same write."""
+        linked_interval = settings.get(write).rotation_interval
+        now = self._clock.now()
+        rows = write.execute(
+            "SELECT id, interval_seconds FROM displays WHERE current_wallpaper_id IS NOT NULL"
+        ).fetchall()
+        write.executemany(
+            "UPDATE displays SET next_change_at = ? WHERE id = ?",
+            [
+                (iso_utc(_following(now, dt.timedelta(seconds=row[1] or linked_interval))), row[0])
+                for row in rows
+            ],
         )
+        write.execute("UPDATE displays SET paused = 0 WHERE linked = 0")
+
+    def unlink_all(self, write: sqlite3.Connection) -> None:
+        """Give every linked **Display** settings of its own: a copy of the linked ones, its schedule left as
+        it is, so nothing on screen changes at the switch."""
+        linked = settings.get(write)
+        write.execute(
+            "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ? WHERE linked = 1",
+            (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused)),
+        )
+
+    def link_all(self, write: sqlite3.Connection) -> None:
+        """Put every unlinked **Display** back on the linked settings, its own cleared. Its schedule takes
+        the linked paused: held while the linked settings are paused; given one on the shared schedule if it
+        was paused on its own while they run; otherwise kept, so a different interval applies after its next
+        change, as a new interval does."""
+        linked = settings.get(write)
+        resumed = _following(self._clock.now(), dt.timedelta(seconds=linked.rotation_interval))
+        write.execute(_LINK, (int(linked.rotation_paused), iso_utc(resumed)))
+
+    def next_display(self, write: sqlite3.Connection, display_id: str) -> None:
+        """Next for one unlinked **Display**, as `next_all` for that one alone. A linked one is left alone:
+        it moves with the controls for all."""
+        write.execute(
+            "UPDATE displays SET next_change_at = ? "
+            "WHERE id = ? AND linked = 0 AND current_wallpaper_id IS NOT NULL",
+            (iso_utc(self._clock.now()), display_id),
+        )
+
+    def pause_display(self, write: sqlite3.Connection, display_id: str) -> None:
+        """Pause for one unlinked **Display**: it holds its picture until Resume. A linked one is left
+        alone."""
+        write.execute(
+            "UPDATE displays SET paused = 1, next_change_at = NULL WHERE id = ? AND linked = 0", (display_id,)
+        )
+
+    def resume_display(self, write: sqlite3.Connection, display_id: str) -> None:
+        """Resume for one unlinked **Display**: back on the shared schedule of its own interval. A linked one
+        is left alone."""
+        row = write.execute(
+            "SELECT interval_seconds, current_wallpaper_id FROM displays WHERE id = ? AND linked = 0",
+            (display_id,),
+        ).fetchone()
+        if row is None:
+            return
+        interval = dt.timedelta(seconds=row[0] or settings.get(write).rotation_interval)
+        resumed = None if row[1] is None else iso_utc(_following(self._clock.now(), interval))
+        write.execute(
+            "UPDATE displays SET paused = 0, next_change_at = ? WHERE id = ?", (resumed, display_id)
+        )
+
+
+def save_display(
+    write: sqlite3.Connection, display_id: str, *, mode: str, interval: str
+) -> SettingsRefused | None:
+    """An unlinked **Display**'s own **mode** and interval, checked by the same rules as the linked ones, so
+    the choices and their refusals are one table. A refusal writes nothing; a linked **Display** is left
+    alone. Its schedule is left as it is: a new interval applies after its next change."""
+    chosen_mode = Settings.rotation_mode.parse(mode)
+    if isinstance(chosen_mode, SettingsRefused.Reason):
+        return SettingsRefused(reason=chosen_mode, field=Settings.rotation_mode.key)
+    chosen_interval = Settings.rotation_interval.parse(interval)
+    if isinstance(chosen_interval, SettingsRefused.Reason):
+        return SettingsRefused(reason=chosen_interval, field=Settings.rotation_interval.key)
+    write.execute(
+        "UPDATE displays SET mode = ?, interval_seconds = ? WHERE id = ? AND linked = 0",
+        (chosen_mode.value, chosen_interval, display_id),
+    )
+    return None
+
+
+def displays(connection: sqlite3.Connection) -> tuple[DisplayRow, ...]:
+    """Every **Display** the rotation remembers, left to right and then top to bottom, as the OS lays them
+    out."""
+    return tuple(
+        DisplayRow(
+            id=str(row["id"]),
+            x=int(row["x"]),
+            y=int(row["y"]),
+            width=int(row["width"]),
+            height=int(row["height"]),
+            linked=bool(row["linked"]),
+            mode=None if row["mode"] is None else _mode(str(row["mode"])),
+            interval=None if row["interval_seconds"] is None else int(row["interval_seconds"]),
+            paused=None if row["paused"] is None else bool(row["paused"]),
+        )
+        for row in connection.execute(
+            "SELECT id, x, y, width, height, linked, mode, interval_seconds, paused FROM displays "
+            "ORDER BY x, y, id"
+        )
+    )
+
+
+def _mode(stored: str) -> Mode:
+    """A stored **mode**, or the default for a row edited by hand into something else."""
+    parsed = Settings.rotation_mode.parse(stored)
+    return Settings.rotation_mode.default if isinstance(parsed, SettingsRefused.Reason) else parsed
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
@@ -151,9 +277,11 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             else Added(str(row["current_wallpaper_id"]), _moment(row["current_added_at"])),
             next_change_at=None if row["next_change_at"] is None else _moment(row["next_change_at"]),
             stored_next=None if row["next_change_at"] is None else str(row["next_change_at"]),
+            own_interval=None if row["linked"] else row["interval_seconds"],
         )
         for row in connection.execute(
-            "SELECT id, current_wallpaper_id, current_added_at, next_change_at FROM displays"
+            "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds "
+            "FROM displays"
         )
     }
 
@@ -191,10 +319,13 @@ def _record(
     held: dict[str, _Held],
     changed: dict[str, _Held],
     now: dt.datetime,
+    *,
+    linked_paused: bool,
 ) -> None:
     """Every attached **Display**'s position, size and last seen, and each changed one's picture and next
-    change, in the one write. A next change that is no longer what the **tick** read was moved by a request
-    while it showed (a Next, a Pause, a Resume), and is kept (vjs.19)."""
+    change, in the one write. A paused **Display** gets no next change. A next change that is no longer what
+    the **tick** read was moved by a request while it showed (a Next, a Pause, a Resume), and is kept
+    (vjs.19)."""
     seen = iso_utc(now)
     write.executemany(
         _UPSERT_DISPLAY,
@@ -206,6 +337,7 @@ def _record(
             (
                 None if row.current is None else row.current.item,
                 None if row.current is None else iso_utc(row.current.added_at),
+                int(linked_paused),
                 held.get(display_id, _NEW).stored_next,
                 None if row.next_change_at is None else iso_utc(row.next_change_at),
                 display_id,
@@ -219,11 +351,28 @@ _RECORD_CHANGE = """
 UPDATE displays SET
     current_wallpaper_id = ?,
     current_added_at = ?,
-    next_change_at = CASE WHEN next_change_at IS ? THEN ? ELSE next_change_at END
+    next_change_at = CASE
+        WHEN paused = 1 OR (linked = 1 AND ?) THEN NULL
+        WHEN next_change_at IS ? THEN ?
+        ELSE next_change_at
+    END
 WHERE id = ?
 """
-"""A changed **Display**'s picture, and its next change only if it still holds the stored text the **tick**
-read: compare-and-set, so a request committed while the **tick** showed is not overwritten."""
+"""A changed **Display**'s picture, and its next change: none while it is paused, by its own setting or the
+linked one; else the one the **tick** worked out only if the row still holds the stored text the **tick**
+read. Compare-and-set, so a request committed while the **tick** showed is not overwritten."""
+
+
+_LINK = """
+UPDATE displays SET
+    next_change_at = CASE
+        WHEN ? THEN NULL
+        WHEN paused = 1 AND current_wallpaper_id IS NOT NULL THEN ?
+        ELSE next_change_at
+    END,
+    linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL
+WHERE linked = 0
+"""
 
 
 _UPSERT_DISPLAY = """
@@ -232,6 +381,7 @@ ON CONFLICT (id) DO UPDATE SET
     x = excluded.x, y = excluded.y, width = excluded.width, height = excluded.height,
     last_seen_at = excluded.last_seen_at
 """
+"""A new **Display** comes in linked, by the column's default: it takes the linked settings."""
 
 
 def _moment(stored: object) -> dt.datetime:

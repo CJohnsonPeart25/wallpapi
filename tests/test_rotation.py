@@ -117,6 +117,51 @@ def _press_next(rig: RotationRig) -> None:
         rig.rotation.next_all(write)
 
 
+def _unlink(rig: RotationRig) -> None:
+    with storage.write(rig.library.connection) as write:
+        rig.rotation.unlink_all(write)
+
+
+def _link(rig: RotationRig) -> None:
+    with storage.write(rig.library.connection) as write:
+        rig.rotation.link_all(write)
+
+
+def _own_interval(rig: RotationRig, display: Display, seconds: int) -> None:
+    """An unlinked **Display**'s own interval, saved as the page posts it."""
+    with storage.write(rig.library.connection) as write:
+        assert rotation.save_display(write, display.id, mode="date_added", interval=str(seconds)) is None
+
+
+def _press(rig: RotationRig, control: str, display: Display) -> None:
+    """One **Display**'s Next, Pause or Resume, as the workflow does."""
+    with storage.write(rig.library.connection) as write:
+        getattr(rig.rotation, f"{control}_display")(write, display.id)
+
+
+def _changes_over(rig: RotationRig, seconds: int, *displays: Display) -> dict[int, list[str]]:
+    """Tick once a second for `seconds` seconds; at each second something changed, which **Displays** did,
+    by name in alphabetical order."""
+    names = {display.id: display.id.rsplit("#", 1)[1] for display in displays}
+    changes: dict[int, list[str]] = {}
+    for second in range(1, seconds + 1):
+        before = len(rig.desktop.shown)
+        rig.library.clock.advance(1)
+        _tick(rig)
+        changed = sorted(
+            names[display_id] for display_id, _ in rig.desktop.shown[before:] if display_id in names
+        )
+        if changed:
+            changes[second] = changed
+    return changes
+
+
+def _to_minute(rig: RotationRig) -> None:
+    """Move the clock to the next whole minute and tick, so a count from there starts clean."""
+    rig.library.clock.advance(_seconds_to_grid(rig, 60))
+    _tick(rig)
+
+
 def test_each_display_walks_its_favourites_by_date_added_and_wraps_to_the_oldest(
     rig: RotationRig,
 ) -> None:
@@ -429,3 +474,213 @@ def test_a_next_that_lands_in_the_middle_of_a_tick_is_not_overwritten_by_it(rig:
     _to_grid(rig)
 
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003", "wp0004"]
+
+
+MIDDLE = Display(r"\\?\DISPLAY#MIDDLE", x=1920, y=0, width=1080, height=1920)
+
+
+def test_linked_displays_take_the_linked_interval(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    rig.save(rotation_interval="10")
+    _tick(rig)
+    _to_minute(rig)
+
+    assert _changes_over(rig, 30, LEFT, RIGHT) == {
+        10: ["LEFT", "RIGHT"],
+        20: ["LEFT", "RIGHT"],
+        30: ["LEFT", "RIGHT"],
+    }
+
+
+def test_unlinked_displays_on_10_s_30_s_and_1_min_all_change_together_once_a_minute(rig: RotationRig) -> None:
+    """Each runs its own interval on the one shared tick, and the faster change in between (vjs.18)."""
+    rig.desktop.attached.append(MIDDLE)
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    _own_interval(rig, LEFT, 10)
+    _own_interval(rig, MIDDLE, 30)
+    _own_interval(rig, RIGHT, 60)
+    _to_minute(rig)
+    _to_minute(rig)
+
+    assert _changes_over(rig, 60, LEFT, MIDDLE, RIGHT) == {
+        10: ["LEFT"],
+        20: ["LEFT"],
+        30: ["LEFT", "MIDDLE"],
+        40: ["LEFT"],
+        50: ["LEFT"],
+        60: ["LEFT", "MIDDLE", "RIGHT"],
+    }
+
+
+def test_unlinking_copies_the_linked_settings_into_each_display_and_changes_nothing_on_screen(
+    rig: RotationRig,
+) -> None:
+    """After the switch each **Display** keeps the interval it had, whatever the linked one becomes."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    rig.save(rotation_interval="10")
+    _tick(rig)
+    _to_minute(rig)
+    shown = len(rig.desktop.shown)
+
+    _unlink(rig)
+    _tick(rig)
+    assert len(rig.desktop.shown) == shown, "unlinking shows nothing"
+    rig.save(rotation_interval="60")
+
+    assert _changes_over(rig, 20, LEFT, RIGHT) == {10: ["LEFT", "RIGHT"], 20: ["LEFT", "RIGHT"]}
+    assert [row.interval for row in rotation.displays(rig.library.connection)] == [10, 10]
+
+
+def test_relinking_puts_each_display_back_on_the_linked_settings(rig: RotationRig) -> None:
+    """Its own settings go; one paused on its own while the linked settings run is given a schedule."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    _own_interval(rig, LEFT, 10)
+    _press(rig, "pause", LEFT)
+    rig.save(rotation_interval="10")
+
+    _link(rig)
+    _to_minute(rig)
+
+    assert _changes_over(rig, 20, LEFT, RIGHT) == {10: ["LEFT", "RIGHT"], 20: ["LEFT", "RIGHT"]}
+    assert [(row.linked, row.interval, row.paused) for row in rotation.displays(rig.library.connection)] == [
+        (True, None, None),
+        (True, None, None),
+    ]
+
+
+def test_relinking_while_the_linked_settings_are_paused_holds_a_display_that_ran_on_its_own(
+    rig: RotationRig,
+) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    rig.save(rotation_paused="on")
+
+    _link(rig)
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_next_for_one_display_moves_only_that_display(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+
+    _press(rig, "next", LEFT)
+    rig.library.clock.advance(0.5)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+    assert _shown(rig, RIGHT) == ["wp0001"]
+
+
+def test_pause_and_resume_for_one_display_hold_and_restart_only_that_display(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+
+    _press(rig, "pause", LEFT)
+    _to_grid(rig)
+    _to_grid(rig)
+    assert _shown(rig, LEFT) == ["wp0001"]
+    assert _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003"]
+
+    _press(rig, "resume", LEFT)
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+    assert _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003", "wp0001"]
+
+
+def test_controls_for_one_display_leave_a_linked_display_alone(rig: RotationRig) -> None:
+    """A linked **Display** moves with the controls for all; the page offers it no controls of its own."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    _press(rig, "pause", LEFT)
+    _press(rig, "next", RIGHT)
+    _tick(rig)
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_pause_and_resume_for_all_reach_unlinked_displays(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    _own_interval(rig, LEFT, 10)
+
+    _pause(rig)
+    for _ in range(3):
+        _next_interval(rig)
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001"]
+
+    _resume(rig)
+    _to_grid(rig)
+
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002"]
+
+
+def test_a_display_back_after_absence_keeps_its_own_settings_and_rejoins_the_schedule(
+    rig: RotationRig,
+) -> None:
+    """A docked laptop's monitor: its row survived, so it comes back unlinked on 10 s, changes on its first
+    tick back, and then on the 10 s schedule."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003", "wp0004")
+    _tick(rig)
+    _unlink(rig)
+    _own_interval(rig, LEFT, 10)
+    rig.desktop.attached.remove(LEFT)
+    for _ in range(4):
+        _next_interval(rig)
+
+    rig.desktop.attached.append(LEFT)
+    rig.library.clock.advance(_seconds_to_grid(rig, 10) - 5)
+    _tick(rig)
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+
+    assert _changes_over(rig, 10, LEFT) == {5: ["LEFT"]}
+    assert [(row.linked, row.interval) for row in rotation.displays(rig.library.connection)] == [
+        (False, 10),
+        (False, 30),
+    ]
+
+
+def test_a_display_seen_for_the_first_time_takes_the_linked_settings_while_the_others_are_unlinked(
+    rig: RotationRig,
+) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    rig.save(rotation_interval="10")
+
+    rig.desktop.attached.append(MIDDLE)
+    _to_minute(rig)
+
+    assert _changes_over(rig, 30, LEFT, MIDDLE, RIGHT) == {
+        10: ["MIDDLE"],
+        20: ["MIDDLE"],
+        30: ["LEFT", "MIDDLE", "RIGHT"],
+    }
+    assert [row.linked for row in rotation.displays(rig.library.connection)] == [False, False, True]
+
+
+def test_an_unlinked_display_refuses_an_interval_off_the_list_and_keeps_its_own(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    _unlink(rig)
+
+    with storage.write(rig.library.connection) as write:
+        refused = rotation.save_display(write, LEFT.id, mode="date_added", interval="15")
+
+    assert refused == settings.SettingsRefused(
+        reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_interval"
+    )
+    assert [row.interval for row in rotation.displays(rig.library.connection)] == [INTERVAL, INTERVAL]
