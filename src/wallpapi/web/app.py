@@ -266,6 +266,11 @@ def _pool_reset_context(connection: sqlite3.Connection) -> dict[str, object]:
     return {"pool_size": pool.size(connection), "live": batches.live(connection)}
 
 
+def _rotation_context(current: Settings) -> dict[str, object]:
+    """What the Next and Pause controls show: nothing to press while rotation is off."""
+    return {"rotating": current.rotation, "paused": current.rotation_paused}
+
+
 def _settings_page(
     request: Request,
     modules: Modules,
@@ -302,6 +307,7 @@ def _settings_page(
             "deleted": deleted,
             "download": download,
             **_pool_reset_context(connection),
+            **_rotation_context(settings.get(connection)),
         },
         status_code=HTTPStatus.OK if refused is None else HTTPStatus.BAD_REQUEST,
     )
@@ -659,6 +665,31 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
     reset = workflows.reset_pool(modules)
     return templates.TemplateResponse(
         request, "pool_reset.html", {"reset": reset, **_pool_reset_context(modules.connect())}
+    )
+
+
+@router.post("/rotation/next", response_class=HTMLResponse)
+def next_rotation(request: Request, modules: Wired) -> HTMLResponse:
+    """Next for all **Displays**, answering with the controls in place."""
+    workflows.next_rotation(modules)
+    return templates.TemplateResponse(
+        request, "rotation_controls.html", _rotation_context(settings.get(modules.connect()))
+    )
+
+
+@router.post("/rotation/pause", response_class=HTMLResponse)
+def pause_rotation(request: Request, modules: Wired) -> HTMLResponse:
+    """Pause for all **Displays**, answering with the controls, now offering Resume."""
+    return templates.TemplateResponse(
+        request, "rotation_controls.html", _rotation_context(workflows.pause_rotation(modules))
+    )
+
+
+@router.post("/rotation/resume", response_class=HTMLResponse)
+def resume_rotation(request: Request, modules: Wired) -> HTMLResponse:
+    """Resume for all **Displays**, answering with the controls, now offering Pause."""
+    return templates.TemplateResponse(
+        request, "rotation_controls.html", _rotation_context(workflows.resume_rotation(modules))
     )
 
 

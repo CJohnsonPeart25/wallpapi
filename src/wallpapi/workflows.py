@@ -223,6 +223,31 @@ def delete_mix(modules: Modules, name: str) -> SettingsRefused | None:
         return settings.delete_mix(write, name)
 
 
+def next_rotation(modules: Modules) -> None:
+    """Next for all **Displays**: each moves on at the next **tick**, its interval from now."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.next_all(write)
+
+
+def pause_rotation(modules: Modules) -> Settings:
+    """Pause for all **Displays**: the setting and every schedule in one transaction, so a **tick** never
+    sees one without the other."""
+    with storage.write(modules.connect()) as write:
+        updated = settings.update(write, rotation_paused=True)
+        assert isinstance(updated, Settings), updated
+        modules.rotation.pause_all(write)
+        return updated
+
+
+def resume_rotation(modules: Modules) -> Settings:
+    """Resume for all **Displays**: each schedule restarts from now, in one transaction with the setting."""
+    with storage.write(modules.connect()) as write:
+        updated = settings.update(write, rotation_paused=False)
+        assert isinstance(updated, Settings), updated
+        modules.rotation.resume_all(write)
+        return updated
+
+
 @dataclass(frozen=True, slots=True)
 class PoolReset:
     """What a **Pool reset** removed: the **Pool** members, the unsubmitted **Batches**, the live
