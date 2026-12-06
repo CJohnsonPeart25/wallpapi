@@ -1,4 +1,4 @@
-# 36. A static Display holds one Favourite, and the Library page is the Displays' home
+# 36. A static Display shows one chosen Favourite, and the Library page is the Displays' home
 
 Date: 2026-12-06
 
@@ -18,14 +18,16 @@ a **Display** has nothing to show. Until now every **Display** control sat in Se
 
 ## Decision
 
-**The Displays move to the Library page whole (Q0, Cameron, 2026-12-06).** The Display map holds Next and
+**The Displays move to the Library page whole (Q0, Cameron, 2026-12-06).** The Display map has Next and
 Pause for all, the Link Displays switch, and a card for every remembered **Display**, linked or not: its
 number, size and place, a mark when it is not attached, its **mode**, what it shows, what comes next and
 when, why when nothing is available, and the controls that fit it. A linked card has Unlink, which copies the
 **Linked settings** into that one row; an unlinked one has its own **mode** and interval lists, Next, Pause
 or Resume, and Link; a static one has its **mode** list and Link. Settings keeps rotation on or off and the
 **Linked settings**' **mode** and interval, with a line pointing to the Library page. Each **Display** has one
-home, so a card's Unlink and the lists it reveals sit together.
+home, so a card's Unlink and the lists it reveals sit together. While rotation is off every card still
+shows its **mode**, what it shows and what comes next, as the Settings article did, and only the controls
+go: there is nothing to press while nothing moves.
 
 **Show on Display on an unlinked Display keeps its interval; on an absent one it is recorded (Q1).** The row
 becomes static on that **Favourite**, its paused cleared, and due now. Its own interval stays, so choosing a
@@ -35,8 +37,10 @@ has an absent row wait, settings and all.
 
 **One reason per Display, worked out on read (Q2).** When a **Display** has nothing available the map says
 why: no **Favourites** yet; none of them **Available**; a static picture no longer a **Favourite**; a static
-**Favourite** not **Available**. Each names its repair. Rotation off is said once for the map, and absence
-is the mark, not a reason. Nothing is stored: the map walks the **ring** the **tick** walks.
+**Favourite** not **Available**. Each names its repair. Rotation off is said once for the map, and on each
+up next, which then has no time; absence is the mark, not a reason. Nothing is stored: the map walks the
+**ring** the **tick** walks. A **Display** that shows nothing yet changes at the next **tick**, paused or
+not, so its up next is now.
 
 **A static Display leaves static two ways (Q3).** Choosing a rotating **mode** on its card clears the static
 **Favourite**, and its next change is the next grid point (ADR 0035's rule for a change made off the
@@ -58,6 +62,16 @@ the first **tick**, and after the **Desktop** refuses to list them, it is unknow
 - A static **Display** keeps what it shows while its **Favourite** is overturned in **History** or its file
   is gone, and shows it once the file is back.
 - After a restart the map marks nothing absent until the first **tick**, about a second.
+- A **tick** decides a **Display**'s next change from its row as it stands inside the write: static on the
+  picture just shown, none; otherwise the next grid point, unless a request moved it meanwhile (vjs.19). A
+  Link or a rotating **mode** that lands while a **tick** shows a static **Display** its first picture so
+  leaves it walking.
+- The Library page is a fifth page on the shell ADR 0014 describes: `library.html`, with the map in
+  `display_map.html` and each card in `display_card.html` (formerly Settings' `rotation_controls.html` and
+  `rotation_display.html`). `base.css` gains what Pico cannot say for it: the cards (`.display-cards`,
+  `.display-card`, `.display-pictures`), the positional layout (`.display-layout`, `.display-box`), the
+  **Favourites** grid (`.library-grid`) and the Show on buttons (`.show-on`). ADR 0014's own count of pages
+  is left to a ticket that owns it.
 - wallpapi-vjs.5's Match narrows the Show on buttons to the **Displays** a **Favourite** fits, and adds a
   reason of its own; the reasons are an enum for that.
 

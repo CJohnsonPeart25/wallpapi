@@ -346,6 +346,14 @@ _Avoid_: stop, freeze, hold
 The one mode, interval and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once, and Unlink and Link do the same for one display alone. Unlinking gives a display a copy of the linked settings, so nothing changes on screen; linking again drops its own, static included.
 _Avoid_: global settings, default settings, sync
 
+**Display map**:
+Every remembered display, attached or not, as the Library page lays it out: where each sits on the desktop, its mode, what it shows, what it shows next and when, or why it has nothing to show, and the controls that fit it. The one home of every display's controls.
+_Avoid_: dashboard, display list, monitor panel
+
+**Show on Display**:
+Putting one chosen favourite on one display from the Library page: that display becomes static on it, unlinked alone if it was linked, and shows it within a second, or on its first tick back if it is not attached.
+_Avoid_: pin, set as wallpaper, apply
+
 ### Configuration
 
 **Settings**:

@@ -235,7 +235,7 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         ((_CREATE_DISPLAYS, ()), *seed_settings),
         # 21: each **Display** linked or with settings of its own (ADR 0035), and the linked **mode**.
         (*((statement, ()) for statement in _MIGRATION_21), *seed_settings),
-        # 22: the **Favourite** a static **Display** holds (ADR 0036).
+        # 22: the **Favourite** a static **Display** shows (ADR 0036).
         ((_MIGRATION_22, ()), *seed_settings),
     )
 
@@ -688,7 +688,7 @@ same way.
 
 
 _MIGRATION_22 = "ALTER TABLE displays ADD COLUMN static_wallpaper_id TEXT"
-"""Migration 22: the **Favourite** a static **Display** holds, NULL unless the row's own **mode** is static
+"""Migration 22: the **Favourite** a static **Display** shows, NULL unless the row's own **mode** is static
 (ADR 0036). No foreign key, as for the picture shown: a static **Display** keeps its choice whatever the log
 says, and the Library page says why when it is no longer a **Favourite**.
 """
