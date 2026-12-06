@@ -772,3 +772,23 @@ def test_migration_21_links_every_display_it_finds_with_no_settings_of_its_own(d
             "FROM displays"
         ).fetchone()
     assert tuple(row) == (1, None, None, None, "wp0001", "2026-12-05T10:30:00+00:00")
+
+
+def test_migration_22_gives_every_display_it_finds_no_static_favourite(db_path: Path) -> None:
+    """Before it no **Display** could be static, so every row's static **Favourite** is empty and the rest of
+    it untouched."""
+    with raw_connection(db_path) as connection:
+        storage.migrate(connection, to=21)
+        connection.execute(
+            "INSERT INTO displays (id, x, y, width, height, last_seen_at, current_wallpaper_id, "
+            "current_added_at, next_change_at, linked, mode, interval_seconds, paused) "
+            "VALUES ('LEFT', 0, 0, 1920, 1080, ?, 'wp0001', ?, ?, 0, 'date_added', 60, 0)",
+            ("2026-12-05T10:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-05T10:30:00+00:00"),
+        )
+
+        storage.migrate(connection)
+
+        row = connection.execute(
+            "SELECT static_wallpaper_id, linked, mode, interval_seconds, current_wallpaper_id FROM displays"
+        ).fetchone()
+    assert tuple(row) == (None, 0, "date_added", 60, "wp0001")

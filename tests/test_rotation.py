@@ -20,6 +20,7 @@ from tests.fakes import FakeDesktop, FakeLibraryWriter, catalogue_of
 from wallpapi import rotation, settings, storage
 from wallpapi.desktop import Display
 from wallpapi.model import Verdict
+from wallpapi.taste.ring import Mode
 
 LEFT = Display(r"\\?\DISPLAY#LEFT", x=-1920, y=0, width=1920, height=1080)
 RIGHT = Display(r"\\?\DISPLAY#RIGHT", x=0, y=0, width=1920, height=1080)
@@ -684,3 +685,138 @@ def test_an_unlinked_display_refuses_an_interval_off_the_list_and_keeps_its_own(
         reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_interval"
     )
     assert [row.interval for row in rotation.displays(rig.library.connection)] == [INTERVAL, INTERVAL]
+
+
+def _show_on(rig: RotationRig, display: Display, wallpaper_id: str) -> rotation.ShowRefused | None:
+    """Show on Display, as the workflow does."""
+    with storage.write(rig.library.connection) as write:
+        return rig.rotation.show_on_display(write, display.id, wallpaper_id)
+
+
+def test_show_on_display_sets_it_static_and_the_next_tick_shows_that_favourite(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    assert _show_on(rig, LEFT, "wp0003") is None
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0003"]
+    assert [(row.linked, row.mode) for row in rotation.displays(rig.library.connection)] == [
+        (False, Mode.STATIC),
+        (True, None),
+    ]
+
+
+def test_show_on_a_linked_display_unlinks_it_alone_and_the_others_carry_on(rig: RotationRig) -> None:
+    """The others stay on the **Linked settings**, and move with them; the static one keeps a copy of the
+    linked interval for when it leaves static."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0003")
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    rig.save(rotation_interval="10")
+    _to_minute(rig)
+
+    assert _changes_over(rig, 20, LEFT, RIGHT) == {10: ["RIGHT"], 20: ["RIGHT"]}
+    assert [(row.linked, row.interval) for row in rotation.displays(rig.library.connection)] == [
+        (False, INTERVAL),
+        (True, None),
+    ]
+
+
+def test_a_static_display_never_advances(rig: RotationRig) -> None:
+    """Not on its schedule, not for Next for all, not for a Pause and Resume for all."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0002")
+    _tick(rig)
+
+    for _ in range(4):
+        _next_interval(rig)
+    _press_next(rig)
+    _tick(rig)
+    _pause(rig)
+    _resume(rig)
+    for _ in range(2):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+    assert len(_shown(rig, RIGHT)) == 8
+
+
+def test_show_on_display_refuses_what_is_not_a_favourite_and_writes_nothing(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    rig.judge(Verdict.LIKE, "wp0002")
+    _tick(rig)
+
+    assert _show_on(rig, LEFT, "wp0002") == rotation.ShowRefused.NOT_A_FAVOURITE
+    assert _show_on(rig, MIDDLE, "wp0001") == rotation.ShowRefused.NOT_A_DISPLAY
+    assert [row.linked for row in rotation.displays(rig.library.connection)] == [True, True]
+
+
+def test_static_on_a_favourite_whose_file_is_missing_keeps_what_it_shows_until_the_file_is_there(
+    rig: RotationRig,
+) -> None:
+    """It looks again on the shared schedule, as a rotating **Display** with nothing available does."""
+    _favourite(rig, "wp0001")
+    _favourite(rig, "wp0002", on_disk=False)
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0002")
+    _tick(rig)
+    _next_interval(rig)
+    assert _shown(rig, LEFT) == ["wp0001"]
+
+    for written in rig.writer.written:
+        written.destination.parent.mkdir(parents=True, exist_ok=True)
+        written.destination.write_bytes(b"jpeg")
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+
+
+def test_static_on_a_picture_overturned_in_history_keeps_what_it_shows(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0002")
+    rig.judge(Verdict.BAN, "wp0002")
+    _tick(rig)
+
+    for _ in range(3):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001"]
+
+
+def test_show_on_an_absent_display_shows_on_its_first_tick_back(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    rig.desktop.attached.remove(LEFT)
+
+    _show_on(rig, LEFT, "wp0003")
+    _next_interval(rig)
+    assert _shown(rig, LEFT) == ["wp0001"]
+    rig.desktop.attached.append(LEFT)
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0003"]
+
+
+def test_show_on_display_that_lands_in_the_middle_of_a_tick_shows_on_the_next(rig: RotationRig) -> None:
+    """The **tick** that read the row as rotating writes what it showed, and keeps the static row's due
+    moment (vjs.19), so the following **tick** shows the chosen **Favourite**."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+
+    rig.desktop.while_showing = lambda: _show_on(rig, LEFT, "wp0003")
+    _to_grid(rig)
+    rig.library.clock.advance(0.5)
+    _tick(rig)
+    for _ in range(2):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]

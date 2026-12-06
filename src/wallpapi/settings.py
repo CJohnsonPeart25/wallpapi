@@ -382,7 +382,10 @@ DEFAULT_ROTATION_INTERVAL = 1800
 """Half an hour, as Windows' own slideshow starts."""
 
 ROTATION_MODES: Final = ((Mode.DATE_ADDED, "Date added"),)
-"""The **modes** a **Display** can take, each with its label. Static, random and journey join date added."""
+"""The **modes** the **Linked settings** and an unlinked **Display** can be given from a list, each with its
+label; random and journey join date added. Not static: a **Display** becomes static only through Show on
+Display, on the **Favourite** chosen, and never linked, which would put one picture on every monitor
+(ADR 0036)."""
 
 
 def _whole(

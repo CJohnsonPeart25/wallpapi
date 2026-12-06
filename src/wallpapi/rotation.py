@@ -37,10 +37,12 @@ import sqlite3
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 
-from wallpapi import library, settings, storage
+from wallpapi import evidence_log, library, settings, storage
 from wallpapi.desktop import Desktop, DesktopError, Display
 from wallpapi.library import FavouriteFile
+from wallpapi.model import Verdict
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
 from wallpapi.taste.ring import Added, Mode, date_added, onward
@@ -83,6 +85,7 @@ class _Held:
     next_change_at: dt.datetime | None
     stored_next: str | None = None
     own_interval: int | None = None
+    static: str | None = None
 
     def due(self, now: dt.datetime) -> bool:
         if self.current is None:
@@ -91,6 +94,16 @@ class _Held:
 
 
 _NEW = _Held(current=None, next_change_at=None)
+
+
+class ShowRefused(StrEnum):
+    """Why Show on Display wrote nothing."""
+
+    NOT_A_FAVOURITE = "not_a_favourite"
+    """The picture does not stand at **Favourite**: a page left open while **History** overturned it."""
+
+    NOT_A_DISPLAY = "not_a_display"
+    """No **Display** by that id has ever been seen."""
 
 
 class Rotation:
@@ -121,7 +134,10 @@ class Rotation:
         for display in due:
             was = held.get(display.id, _NEW)
             interval = dt.timedelta(seconds=was.own_interval or chosen.rotation_interval)
-            picked = _next_available(favourites, was.current)
+            if was.static is None:
+                picked = _next_available(favourites, was.current)
+            else:
+                picked = _static_available(favourites, was.static)
             if picked is None:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
                 # never showed anything stays due, so a first **Favourite** shows at once.
@@ -134,7 +150,8 @@ class Rotation:
             except DesktopError:
                 continue
             shown = Added(picked.wallpaper_id, picked.added_at)
-            changed[display.id] = _Held(shown, _following(now, interval))
+            # A static **Display** showing its **Favourite** has no next change: it never advances.
+            changed[display.id] = _Held(shown, None if was.static else _following(now, interval))
         with storage.write(connection) as write:
             # Read again inside the write: a Pause that landed while this tick was showing still holds, and
             # so does a Display that was new when read.
@@ -145,7 +162,7 @@ class Rotation:
         second, and its next change is the next point on the shared schedule, however soon (ADR 0035). Only
         the rotation's thread calls the **Desktop**. A paused **Display** moves on and stays paused."""
         write.execute(
-            "UPDATE displays SET next_change_at = ? WHERE current_wallpaper_id IS NOT NULL",
+            f"UPDATE displays SET next_change_at = ? WHERE {_MOVABLE}",
             (iso_utc(self._clock.now()),),
         )
 
@@ -160,9 +177,7 @@ class Rotation:
         `rotation_paused` in the same write."""
         linked_interval = settings.get(write).rotation_interval
         now = self._clock.now()
-        rows = write.execute(
-            "SELECT id, interval_seconds FROM displays WHERE current_wallpaper_id IS NOT NULL"
-        ).fetchall()
+        rows = write.execute(f"SELECT id, interval_seconds FROM displays WHERE {_MOVABLE}").fetchall()
         write.executemany(
             "UPDATE displays SET next_change_at = ? WHERE id = ?",
             [
@@ -177,9 +192,36 @@ class Rotation:
         left as it is, so nothing on screen changes at the switch."""
         linked = settings.get(write)
         write.execute(
-            "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ? WHERE linked = 1",
-            (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused)),
+            _UNLINK, (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused))
         )
+
+    def unlink_display(self, write: sqlite3.Connection, display_id: str) -> None:
+        """Unlink for one **Display**: a copy of the **Linked settings** in its row alone, as `unlink_all`
+        gives every row, so nothing on screen changes and the others stay linked. An unlinked one is left
+        alone."""
+        linked = settings.get(write)
+        write.execute(
+            f"{_UNLINK} AND id = ?",
+            (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused), display_id),
+        )
+
+    def show_on_display(
+        self, write: sqlite3.Connection, display_id: str, wallpaper_id: str
+    ) -> ShowRefused | None:
+        """Show on Display: the **Display** becomes static on that **Favourite**, unlinked first if it was
+        linked so the others carry on, and due now, so the **tick** shows it within a second. Its own interval
+        stays for when it leaves static. Not paused: static holds the picture itself, and a paused row would
+        never look again for a missing file. One not attached shows it on its first **tick** back."""
+        resolved = evidence_log.resolve(write, [wallpaper_id])[wallpaper_id]
+        if resolved.verdict is not Verdict.FAVOURITE:
+            return ShowRefused.NOT_A_FAVOURITE
+        self.unlink_display(write, display_id)
+        cursor = write.execute(
+            "UPDATE displays SET mode = ?, static_wallpaper_id = ?, paused = 0, next_change_at = ? "
+            "WHERE id = ?",
+            (Mode.STATIC.value, wallpaper_id, iso_utc(self._clock.now()), display_id),
+        )
+        return ShowRefused.NOT_A_DISPLAY if cursor.rowcount == 0 else None
 
     def link_all(self, write: sqlite3.Connection) -> None:
         """Put every unlinked **Display** back on the **Linked settings**, its own cleared. Its schedule takes
@@ -194,8 +236,7 @@ class Rotation:
         """Next for one unlinked **Display**, as `next_all` for that one alone. A linked one is left alone:
         it moves with the controls for all."""
         write.execute(
-            "UPDATE displays SET next_change_at = ? "
-            "WHERE id = ? AND linked = 0 AND current_wallpaper_id IS NOT NULL",
+            f"UPDATE displays SET next_change_at = ? WHERE id = ? AND linked = 0 AND {_MOVABLE}",
             (iso_utc(self._clock.now()), display_id),
         )
 
@@ -210,7 +251,8 @@ class Rotation:
         """Resume for one unlinked **Display**: back on the shared schedule of its own interval. A linked one
         is left alone."""
         row = write.execute(
-            "SELECT interval_seconds, current_wallpaper_id FROM displays WHERE id = ? AND linked = 0",
+            f"SELECT interval_seconds, current_wallpaper_id FROM displays WHERE id = ? AND linked = 0 "
+            f"AND NOT {_SETTLED}",
             (display_id,),
         ).fetchone()
         if row is None:
@@ -264,9 +306,9 @@ def displays(connection: sqlite3.Connection) -> tuple[DisplayRow, ...]:
 
 
 def _mode(stored: str) -> Mode:
-    """A stored **mode**, or the default for a row edited by hand into something else."""
-    parsed = Settings.rotation_mode.parse(stored)
-    return Settings.rotation_mode.default if isinstance(parsed, SettingsRefused.Reason) else parsed
+    """A stored **mode**, or the default for a row edited by hand into something else. Static is one: a
+    **Display**'s own, never the **Linked settings**'."""
+    return Mode(stored) if stored in Mode else Settings.rotation_mode.default
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
@@ -278,10 +320,11 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             next_change_at=None if row["next_change_at"] is None else _moment(row["next_change_at"]),
             stored_next=None if row["next_change_at"] is None else str(row["next_change_at"]),
             own_interval=None if row["linked"] else row["interval_seconds"],
+            static=None if row["static_wallpaper_id"] is None else str(row["static_wallpaper_id"]),
         )
         for row in connection.execute(
-            "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds "
-            "FROM displays"
+            "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds, "
+            "static_wallpaper_id FROM displays"
         )
     }
 
@@ -297,6 +340,14 @@ def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) 
         candidate = by_id.get(item)
         if candidate is not None and candidate.path is not None and library.on_disk(candidate.path):
             return candidate
+    return None
+
+
+def _static_available(favourites: Sequence[FavouriteFile], wallpaper_id: str) -> FavouriteFile | None:
+    """A static **Display**'s **Favourite**, if it still is one and is available."""
+    for candidate in favourites:
+        if candidate.wallpaper_id == wallpaper_id:
+            return candidate if candidate.path is not None and library.on_disk(candidate.path) else None
     return None
 
 
@@ -361,6 +412,19 @@ WHERE id = ?
 """A changed **Display**'s picture, and its next change: none while it is paused, by its own setting or the
 linked one; else the one the **tick** worked out only if the row still holds the stored text the **tick**
 read. Compare-and-set, so a request committed while the **tick** showed is not overwritten."""
+
+
+_SETTLED = "(mode IS 'static' AND current_wallpaper_id IS static_wallpaper_id)"
+"""A static **Display** showing its **Favourite**: it has no next change, and Next and Resume pass it by.
+`IS`, so a linked row's NULL **mode** never makes the guard NULL. One not yet showing it is not settled, so
+Next looks again at once."""
+
+_MOVABLE = f"current_wallpaper_id IS NOT NULL AND NOT {_SETTLED}"
+"""A **Display** Next and Resume move: one showing a picture, and not static on it."""
+
+
+_UNLINK = "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ? WHERE linked = 1"
+"""A copy of the **Linked settings** into each linked row the caller's condition leaves."""
 
 
 _LINK = """

@@ -346,7 +346,7 @@ class FakeDesktop:
         self.fit_modes: list[FitMode] = []
         self.failing: set[str] = set()
         self.shown_any = threading.Event()
-        self.while_showing: Callable[[], None] | None = None
+        self.while_showing: Callable[[], object] | None = None
 
     def displays(self) -> tuple[Display, ...]:
         return tuple(self.attached)

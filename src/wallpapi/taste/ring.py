@@ -16,10 +16,11 @@ from enum import StrEnum
 
 
 class Mode(StrEnum):
-    """How a **Display**'s **ring** is ordered: one builder each. The value is how a setting and a `displays`
-    row store it."""
+    """How a **Display**'s **ring** is ordered: one builder each, except static, which shows one chosen
+    **Favourite** and has no ring. The value is how a setting and a `displays` row store it."""
 
     DATE_ADDED = "date_added"
+    STATIC = "static"
 
 
 @dataclass(frozen=True, slots=True)

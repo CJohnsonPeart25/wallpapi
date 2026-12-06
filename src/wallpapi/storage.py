@@ -17,7 +17,7 @@ from wallpapi import evidence_log, settings
 from wallpapi.taste.judgement import Judgement, Shown, instant
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, LegacyEntry, LegacyTileResponse
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 """The last numbered step. Steps apply by number, in order, so the numbers stay contiguous."""
 
 
@@ -235,6 +235,8 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         ((_CREATE_DISPLAYS, ()), *seed_settings),
         # 21: each **Display** linked or with settings of its own (ADR 0035), and the linked **mode**.
         (*((statement, ()) for statement in _MIGRATION_21), *seed_settings),
+        # 22: the **Favourite** a static **Display** holds (ADR 0036).
+        ((_MIGRATION_22, ()), *seed_settings),
     )
 
 
@@ -682,6 +684,13 @@ paused for when it does not. A linked row's own settings are NULL, so nothing st
 copies the linked ones in. Every row found becomes linked, as every **Display** behaved before. Later
 settings of a **Display**'s own (the static **Favourite**, the **Match**, random's seed) join as columns the
 same way.
+"""
+
+
+_MIGRATION_22 = "ALTER TABLE displays ADD COLUMN static_wallpaper_id TEXT"
+"""Migration 22: the **Favourite** a static **Display** holds, NULL unless the row's own **mode** is static
+(ADR 0036). No foreign key, as for the picture shown: a static **Display** keeps its choice whatever the log
+says, and the Library page says why when it is no longer a **Favourite**.
 """
 
 
