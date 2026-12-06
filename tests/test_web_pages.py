@@ -21,6 +21,7 @@ from wallpapi import settings, workflows
 from wallpapi.desktop import Display
 from wallpapi.model import Verdict
 from wallpapi.settings import Field, Section, Settings
+from wallpapi.taste.ring import Mode
 from wallpapi.web.app import TEMPLATES_DIR
 
 Web = tuple[Harness, TestClient]
@@ -648,7 +649,8 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     """Its **Shape** is the first of today's it fits, or none. A **Display** the last **tick** did not see is
     still offered, and marked, because it shows the **Favourite** on its first **tick** back. Nothing is
     offered while rotation is off (ADR 0036). The map shows what each **Display** shows, what is up next and
-    when, and where each sits on the desktop."""
+    when, and where each sits on the desktop; while rotation is off it still shows each card, without its
+    controls or a time."""
     harness = _library_harness(db_path, tmp_path)
     original = settings.shape_form(harness.connect()).rows[0].original
     workflows.save_shape(harness.modules, original, ratios="16x9", min_width=2560, min_height=1440)
@@ -685,6 +687,12 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     boxes = re.findall(r"left: ([\d.]+)%; top: ([\d.]+)%;\s+width: ([\d.]+)%; height: ([\d.]+)%", page)
     assert boxes == [("0.0", "0.0", "42.86", "75.0"), ("42.86", "0.0", "57.14", "100.0")]
     assert "data-show-on" not in off
+    off_cards = _cards(_map_of(off))
+    assert [re.findall(r'data-showing="(\w+)"', card) for card in off_cards.values()] == [["wp0000"]] * 2
+    assert re.findall(r'data-up-next="(\w+)"', off_cards[LEFT.id]) == ["wp0001"]
+    assert "Up next once rotation is on" in off_cards[LEFT.id]
+    assert "Linked: Date added, every 30 minutes" in off_cards[LEFT.id]
+    assert "data-rotation" not in _map_of(off)
 
 
 def test_a_static_display_offers_its_mode_list_and_link_and_says_when_its_picture_is_no_longer_a_favourite(
@@ -698,20 +706,20 @@ def test_a_static_display_offers_its_mode_list_and_link_and_says_when_its_pictur
     harness.modules.rotation.tick(harness.connect())
 
     with serving(harness) as client:
-        held = _cards(_displays_article(client))[LEFT.id]
+        static = _cards(_displays_article(client))[LEFT.id]
         judge(harness, wp0001=Verdict.LIKE)
         overturned = _cards(_displays_article(client))[LEFT.id]
 
-    assert "<p data-mode>Static</p>" in held
-    assert re.findall(r'<option value="(\w+)"( selected)?>', held) == [
-        ("static", " selected"),
+    assert "<p data-mode>Static</p>" in static
+    assert re.findall(r'<option value="(\w+)"( selected)?>', static) == [
+        (Mode.STATIC.value, " selected"),
         ("date_added", ""),
     ]
-    assert '<input type="hidden" name="interval" value="1800" />' in held
-    assert _controls(held) == {"data-rotation-display-link"}
-    assert re.findall(r'data-showing="(\w+)"', held) == [WIDE.id]
-    assert "data-up-next" not in held
-    assert "Holds this favourite until you choose a mode or link it." in held
+    assert '<input type="hidden" name="interval" value="1800" />' in static
+    assert _controls(static) == {"data-rotation-display-link"}
+    assert re.findall(r'data-showing="(\w+)"', static) == [WIDE.id]
+    assert "data-up-next" not in static
+    assert "Shows this favourite until you choose a mode or link it." in static
     assert 'data-unavailable="static_not_a_favourite"' in overturned
     assert (
         "Its picture is no longer a favourite. Show another favourite on it, or choose a mode." in overturned

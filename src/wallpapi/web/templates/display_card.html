@@ -5,7 +5,10 @@
   `number` its place among every remembered **Display**, from 1, as in the layout above the cards and on
   each Show on button.
 
-  The controls follow what the **Display** is (ADR 0035, ADR 0036):
+  `display` is the map's `_MapDisplay`: whether it is static and its **mode** and interval label are worked
+  out there, as `state.paused` is in `rotation`, so the card renders them and decides neither.
+
+  The controls follow what the **Display** is (ADR 0035, ADR 0036), and none shows while rotation is off:
   - linked: Unlink, which copies the **Linked settings** into this one alone;
   - unlinked: its own **mode** and interval lists, Next, Pause or Resume, and Link;
   - static: its **mode** list, offering Static as the current choice and the rotating **modes** to leave
@@ -18,8 +21,7 @@
 
   Times are UTC, as **History**'s are, with seconds because an interval can be ten of them.
 #}
-{%- set static = row.mode == "static" %}
-{%- set held = row.paused if not row.linked else paused %}
+{%- set static = display.static %}
 {%- set target = {"display": row.id} | tojson %}
 <section class="display-card" data-display="{{ row.id }}">
   <h3>
@@ -27,12 +29,7 @@
     <small>{{ row.width }} × {{ row.height }} at {{ row.x }}, {{ row.y }}</small>
     {% if state.attached is false %}<mark data-absent>Not attached</mark>{% endif %}
   </h3>
-  <p data-mode>
-    {%- if row.linked %}Linked: {{ linked_label }}
-    {%- elif static %}Static
-    {%- else %}{{ mode_labels[row.mode] }}, every {{ interval_labels[row.interval] }}
-    {%- endif -%}
-  </p>
+  <p data-mode>{{ display.label }}</p>
   <div class="display-pictures">
     <figure>
       {% if state.showing %}
@@ -49,6 +46,8 @@
           {%- if state.next_change_at -%}
             Up next at <time datetime="{{ state.next_change_at.isoformat() }}">
               {{- state.next_change_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC</time>
+          {%- elif not rotating -%}
+            Up next once rotation is on
           {%- else -%}
             Up next once you resume
           {%- endif -%}
@@ -61,11 +60,12 @@
       <small>{{ unavailable_words[state.unavailable] }}</small>
     </p>
   {% elif static and not state.up_next %}
-    <p><small>Holds this favourite until you choose a mode or link it.</small></p>
-  {% elif held %}
+    <p><small>Shows this favourite until you choose a mode or link it.</small></p>
+  {% elif state.paused %}
     <p><small>Paused: holds its picture.</small></p>
   {% endif %}
-  {% if row.linked %}
+  {% if not rotating %}
+  {% elif row.linked %}
     <button
       type="button"
       class="outline secondary"
@@ -82,7 +82,7 @@
       <label for="display-{{ number }}-mode">Mode</label>
       <select id="display-{{ number }}-mode" name="mode">
         {%- if static %}
-        <option value="static" selected>{{ mode_labels["static"] }}</option>
+        <option value="{{ static_choice[0] }}" selected>{{ static_choice[1] }}</option>
         {%- endif %}
         {%- for value, label in mode_choices %}
         <option value="{{ value }}"{% if value == row.mode %} selected{% endif %}>{{ label }}</option>
@@ -111,7 +111,7 @@
             hx-disabled-elt="this"
             data-rotation-display-next
           >Next</button>
-          {% if held %}
+          {% if state.paused %}
             <button
               type="button"
               class="outline secondary"

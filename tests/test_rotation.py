@@ -967,11 +967,53 @@ def test_the_map_gives_a_static_a_paused_and_a_linked_paused_display_no_next_cha
 
     states = _map(rig)
 
-    assert [(states[each.id].up_next, states[each.id].next_change_at) for each in (LEFT, MIDDLE, RIGHT)] == [
-        (None, None),
-        ("wp0002", None),
-        ("wp0002", None),
+    assert [
+        (states[each.id].up_next, states[each.id].next_change_at, states[each.id].paused)
+        for each in (LEFT, MIDDLE, RIGHT)
+    ] == [
+        (None, None, False),
+        ("wp0002", None, True),
+        ("wp0002", None, True),
     ]
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "unlinked"])
+def test_the_map_says_a_display_that_shows_nothing_yet_shows_its_first_picture_now_even_while_paused(
+    rig: RotationRig, linked: bool
+) -> None:
+    """Paused holds a picture shown; one that shows nothing yet is due at every **tick**, so the next one
+    shows its first picture, paused or not."""
+    _favourite(rig, "wp0001", on_disk=False)
+    _tick(rig)
+    if not linked:
+        _unlink(rig)
+    _pause(rig)
+    _favourite(rig, "wp0002")
+
+    left = _map(rig)[LEFT.id]
+
+    assert (left.showing, left.up_next, left.next_change_at, left.paused) == (
+        None,
+        "wp0002",
+        rig.library.clock.now(),
+        True,
+    )
+    _tick(rig)
+    assert _shown(rig, LEFT) == ["wp0002"]
+
+
+def test_the_map_still_says_what_each_display_shows_and_up_next_while_rotation_is_off(
+    rig: RotationRig,
+) -> None:
+    """Nothing moves while rotation is off, so up next has no time; what it shows and what comes next are
+    still read from the rows and the **Favourites**."""
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+    rig.save(rotation="off")
+
+    left = _map(rig)[LEFT.id]
+
+    assert (left.showing, left.up_next, left.next_change_at) == ("wp0001", "wp0002", None)
 
 
 def _nothing_left(rig: RotationRig) -> None:

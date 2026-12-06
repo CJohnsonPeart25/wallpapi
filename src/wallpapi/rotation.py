@@ -127,10 +127,12 @@ class Unavailable(StrEnum):
 class DisplayState:
     """One remembered **Display** on the Display map: its row, whether the last **tick** saw it attached
     (`None` while that is unknown: rotation off, or no **tick** yet), the picture it shows, the picture its
-    next change shows and when, and why there is none. Up next comes from the walk the **tick** makes, so
-    it is what the next change shows unless the **Favourites** change first; nothing of it is stored.
-    `next_change_at` is `None` for a paused **Display**, a static one showing its **Favourite**, and one with
-    nothing available."""
+    next change shows and when, why there is none, and whether it is paused, by its own setting or the
+    linked one. Up next comes from the walk the **tick** makes, so it is what the next change shows unless
+    the **Favourites** change first; nothing of it is stored. `next_change_at` is `None` while rotation is
+    off, for a paused **Display** that shows a picture, a static one showing its **Favourite**, and one with
+    nothing available. One that shows nothing yet changes at the next **tick**, paused or not, so its next
+    change is now."""
 
     row: DisplayRow
     attached: bool | None
@@ -138,6 +140,7 @@ class DisplayState:
     up_next: str | None
     next_change_at: dt.datetime | None
     unavailable: Unavailable | None
+    paused: bool
 
 
 class Rotation:
@@ -146,13 +149,10 @@ class Rotation:
     def __init__(self, desktop: Desktop, clock: Clock) -> None:
         self._desktop = desktop
         self._clock = clock
+        # The ids of the **Displays** the last **tick** saw attached, or `None` while rotation is off, before
+        # the first **tick**, or after the **Desktop** refused to list them. Only the rotation's thread asks
+        # the **Desktop**, so the Display map reads this instead (ADR 0033, ADR 0036).
         self._attached: frozenset[str] | None = None
-
-    def attached(self) -> frozenset[str] | None:
-        """The ids of the **Displays** the last **tick** saw attached, or `None` while rotation is off, before
-        the first **tick**, or after the **Desktop** refused to list them. Only the rotation's thread asks
-        the **Desktop**, so a page reads this instead."""
-        return self._attached
 
     def display_map(self, connection: sqlite3.Connection) -> tuple[DisplayState, ...]:
         """Every remembered **Display**, in `displays` order, as the Library page maps it."""
@@ -163,12 +163,7 @@ class Rotation:
             rows = displays(connection)
             held = _held(connection)
         favourites = library.favourite_files(connection, chosen.library_path)
-        return tuple(
-            _state(
-                row, held.get(row.id, _NEW), favourites, now, attached, linked_paused=chosen.rotation_paused
-            )
-            for row in rows
-        )
+        return tuple(_state(row, held.get(row.id, _NEW), favourites, now, attached, chosen) for row in rows)
 
     def tick(self, connection: sqlite3.Connection) -> None:
         """Change every **Display** that is due, together. Never raises for a **Desktop** refusal: that
@@ -272,7 +267,7 @@ class Rotation:
     ) -> ShowRefused | None:
         """Show on Display: the **Display** becomes static on that **Favourite**, unlinked first if it was
         linked so the others carry on, and due now, so the **tick** shows it within a second. Its own interval
-        stays for when it leaves static. Not paused: static holds the picture itself, and a paused row would
+        stays for when it leaves static. Not paused: static never advances anyway, and a paused row would
         never look again for a missing file. One not attached shows it on its first **tick** back."""
         resolved = evidence_log.resolve(write, [wallpaper_id])[wallpaper_id]
         if resolved.verdict is not Verdict.FAVOURITE:
@@ -391,11 +386,12 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             next_change_at=None if row["next_change_at"] is None else _moment(row["next_change_at"]),
             stored_next=None if row["next_change_at"] is None else str(row["next_change_at"]),
             own_interval=None if row["linked"] else row["interval_seconds"],
-            static=None if row["static_wallpaper_id"] is None else str(row["static_wallpaper_id"]),
+            # Static by its **mode**, as the SQL fragments test it; a static row always names its Favourite.
+            static=str(row["static_wallpaper_id"]) if row["mode"] == Mode.STATIC.value else None,
         )
         for row in connection.execute(
             "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds, "
-            "static_wallpaper_id FROM displays"
+            "mode, static_wallpaper_id FROM displays"
         )
     }
 
@@ -409,7 +405,7 @@ def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) 
         members.append(current)
     for item in onward(date_added(members), None if current is None else current.item):
         candidate = by_id.get(item)
-        if candidate is not None and candidate.path is not None and library.on_disk(candidate.path):
+        if candidate is not None and _available(candidate):
             return candidate
     return None
 
@@ -420,39 +416,52 @@ def _state(
     favourites: Sequence[FavouriteFile],
     now: dt.datetime,
     attached: frozenset[str] | None,
-    *,
-    linked_paused: bool,
+    chosen: Settings,
 ) -> DisplayState:
     """One **Display** on the map. A static one has nothing up next once it shows its **Favourite**."""
     showing = None if was.current is None else was.current.item
+    paused = chosen.rotation_paused if row.linked else bool(row.paused)
     if was.static is None:
         picked = _next_available(favourites, was.current)
         unavailable = Unavailable.NO_FAVOURITES if not favourites else Unavailable.NOT_IN_LIBRARY
     else:
-        picked = _static_available(favourites, was.static)
-        if any(each.wallpaper_id == was.static for each in favourites):
-            unavailable = Unavailable.STATIC_NOT_IN_LIBRARY
-        else:
+        favourite = _static_favourite(favourites, was.static)
+        picked = favourite if favourite is not None and _available(favourite) else None
+        if favourite is None:
             unavailable = Unavailable.STATIC_NOT_A_FAVOURITE
+        else:
+            unavailable = Unavailable.STATIC_NOT_IN_LIBRARY
         if picked is not None and picked.wallpaper_id == showing:
-            return DisplayState(row, _is_attached(row, attached), showing, None, None, None)
+            return DisplayState(row, _is_attached(row, attached), showing, None, None, None, paused)
     if picked is None:
-        return DisplayState(row, _is_attached(row, attached), showing, None, None, unavailable)
-    paused = linked_paused if row.linked else bool(row.paused)
-    when = None if paused else (was.next_change_at or now)
-    return DisplayState(row, _is_attached(row, attached), showing, picked.wallpaper_id, when, None)
+        return DisplayState(row, _is_attached(row, attached), showing, None, None, unavailable, paused)
+    if not chosen.rotation:
+        when = None
+    elif was.current is None:
+        when = now  # due at every tick, paused or not: `_Held.due`
+    else:
+        when = None if paused else (was.next_change_at or now)
+    return DisplayState(row, _is_attached(row, attached), showing, picked.wallpaper_id, when, None, paused)
 
 
 def _is_attached(row: DisplayRow, attached: frozenset[str] | None) -> bool | None:
     return None if attached is None else row.id in attached
 
 
+def _static_favourite(favourites: Sequence[FavouriteFile], wallpaper_id: str) -> FavouriteFile | None:
+    """A static **Display**'s **Favourite**, if it still is one, its file on the disk or not."""
+    return next((each for each in favourites if each.wallpaper_id == wallpaper_id), None)
+
+
 def _static_available(favourites: Sequence[FavouriteFile], wallpaper_id: str) -> FavouriteFile | None:
     """A static **Display**'s **Favourite**, if it still is one and is available."""
-    for candidate in favourites:
-        if candidate.wallpaper_id == wallpaper_id:
-            return candidate if candidate.path is not None and library.on_disk(candidate.path) else None
-    return None
+    favourite = _static_favourite(favourites, wallpaper_id)
+    return favourite if favourite is not None and _available(favourite) else None
+
+
+def _available(favourite: FavouriteFile) -> bool:
+    """Whether a **Favourite**'s recorded **Library** file is on the disk."""
+    return favourite.path is not None and library.on_disk(favourite.path)
 
 
 _ANCHOR = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
@@ -503,13 +512,18 @@ def _record(
     )
 
 
-_RECORD_CHANGE = """
+_STATIC = f"mode IS '{Mode.STATIC.value}'"
+"""A static row: by its **mode**, the one test of static, as `_held` reads it too. `IS`, so a linked row's
+NULL **mode** never makes a guard NULL."""
+
+
+_RECORD_CHANGE = f"""
 UPDATE displays SET
     current_wallpaper_id = ?,
     current_added_at = ?,
     next_change_at = CASE
         WHEN paused = 1 OR (linked = 1 AND ?) THEN NULL
-        WHEN mode IS 'static' AND static_wallpaper_id IS ? THEN NULL
+        WHEN {_STATIC} AND static_wallpaper_id IS ? THEN NULL
         WHEN next_change_at IS ? THEN ?
         ELSE next_change_at
     END
@@ -521,10 +535,9 @@ still holds the stored text the **tick** read. Compare-and-set, so a request com
 showed is not overwritten: a Link or a **mode** that ends static then leaves a real next change."""
 
 
-_SETTLED = "(mode IS 'static' AND current_wallpaper_id IS static_wallpaper_id)"
+_SETTLED = f"({_STATIC} AND current_wallpaper_id IS static_wallpaper_id)"
 """A static **Display** showing its **Favourite**: it has no next change, and Next and Resume pass it by.
-`IS`, so a linked row's NULL **mode** never makes the guard NULL. One not yet showing it is not settled, so
-Next looks again at once."""
+One not yet showing it is not settled, so Next looks again at once."""
 
 _MOVABLE = f"current_wallpaper_id IS NOT NULL AND NOT {_SETTLED}"
 """A **Display** Next and Resume move: one showing a picture, and not static on it."""
@@ -534,11 +547,11 @@ _UNLINK = "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, pause
 """A copy of the **Linked settings** into each linked row the caller's condition leaves."""
 
 
-_LINK = """
+_LINK = f"""
 UPDATE displays SET
     next_change_at = CASE
         WHEN ? THEN NULL
-        WHEN (paused = 1 OR mode IS 'static') AND current_wallpaper_id IS NOT NULL THEN ?
+        WHEN (paused = 1 OR {_STATIC}) AND current_wallpaper_id IS NOT NULL THEN ?
         ELSE next_change_at
     END,
     linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL, static_wallpaper_id = NULL
@@ -548,10 +561,10 @@ WHERE linked = 0
 gets the next point on their schedule, unless they are paused."""
 
 
-_SAVE_DISPLAY = """
+_SAVE_DISPLAY = f"""
 UPDATE displays SET
     next_change_at = CASE
-        WHEN mode IS 'static' AND paused IS NOT 1 AND current_wallpaper_id IS NOT NULL THEN ?
+        WHEN {_STATIC} AND paused IS NOT 1 AND current_wallpaper_id IS NOT NULL THEN ?
         ELSE next_change_at
     END,
     mode = ?, interval_seconds = ?, static_wallpaper_id = NULL

@@ -175,10 +175,17 @@ class _Layout:
 
 @dataclass(frozen=True, slots=True)
 class _MapDisplay:
-    """One **Display** on the map: its state, and its box in the layout."""
+    """One **Display** on the map: its state, its box in the layout, whether it is static, and its **mode**
+    and interval as its card says them, so the card only renders them."""
 
     state: DisplayState
     box: _Box
+    static: bool
+    label: str
+
+
+STATIC_LABEL: Final = "Static"
+"""Static's name on a card: a **Display**'s own **mode** only, so not among the linked choices (ADR 0036)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,25 +346,37 @@ def _pool_reset_context(connection: sqlite3.Connection) -> dict[str, object]:
 
 
 def _map_context(modules: Modules) -> dict[str, object]:
-    """What the Display map shows: nothing to press while rotation is off. The Link Displays switch is on
-    while every remembered **Display** is linked, so on with none; every **Display** has a card."""
+    """What the Display map shows: every **Display**'s card, rotation on or off, and nothing to press while
+    it is off. The Link Displays switch is on while every remembered **Display** is linked, so on with
+    none."""
     connection = modules.connect()
     current = settings.get(connection)
     states = modules.rotation.display_map(connection)
     modes = dict(Settings.rotation_mode.choices)
     intervals = {int(value): label for value, label in Settings.rotation_interval.choices}
+    linked_label = f"{modes[current.rotation_mode]}, every {intervals[current.rotation_interval]}"
+
+    def label(row: rotation.DisplayRow) -> str:
+        if row.linked or row.mode is None or row.interval is None:
+            return f"Linked: {linked_label}"
+        if row.mode is Mode.STATIC:
+            return STATIC_LABEL
+        return f"{modes[row.mode]}, every {intervals[row.interval]}"
+
     layout = _Layout.of([state.row for state in states])
     return {
         "rotating": current.rotation,
         "paused": current.rotation_paused,
         "linked": all(state.row.linked for state in states),
-        "linked_label": f"{modes[current.rotation_mode]}, every {intervals[current.rotation_interval]}",
-        "displays": [_MapDisplay(state, layout.box(state.row)) for state in states],
+        "linked_label": linked_label,
+        "displays": [
+            _MapDisplay(state, layout.box(state.row), state.row.mode is Mode.STATIC, label(state.row))
+            for state in states
+        ],
         "layout": layout,
-        "mode_labels": {**modes, Mode.STATIC: "Static"},
+        "static_choice": (Mode.STATIC.value, STATIC_LABEL),
         "mode_choices": Settings.rotation_mode.choices,
         "interval_choices": Settings.rotation_interval.choices,
-        "interval_labels": intervals,
         "unavailable_words": UNAVAILABLE_WORDS,
     }
 
