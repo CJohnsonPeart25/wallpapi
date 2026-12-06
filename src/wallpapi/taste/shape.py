@@ -1,8 +1,8 @@
 """**Shapes**: the one rule for which **Shapes** a width and a height satisfy.
 
 Admitting to the **Pool**, pruning it, the **Refill**'s count per **Shape** and every later reader (a
-**Shape**'s stock, the **Library**'s **Shape** column, the Match) go through `satisfies` and `shape_of`,
-so the band is written once (ADR 0032).
+**Shape**'s stock, the **Library**'s **Shape** column) go through `satisfies` and `shape_of`, and the
+**Match** through `same_ratio`, so the band is written once (ADR 0032, ADR 0037).
 """
 
 from __future__ import annotations
@@ -39,10 +39,16 @@ def satisfies(width: int, height: int, shape: Shape) -> bool:
         return False
     own = width / height
     return any(
-        abs(own - named) <= RATIO_TOLERANCE
+        same_ratio(own, named)
         for named in (ratio_value(ratio) for ratio in shape.ratios)
         if named is not None
     )
+
+
+def same_ratio(own: float, other: float) -> bool:
+    """Whether two width/height ratios count as one: within `RATIO_TOLERANCE`, compared raw, so the band is
+    wider in proportion for a portrait ratio than a landscape one (ADR 0037)."""
+    return abs(own - other) <= RATIO_TOLERANCE
 
 
 def shape_of(width: int, height: int, shapes: Sequence[Shape]) -> int | None:
