@@ -22,8 +22,9 @@ from typing import Protocol
 
 import httpx2
 
-from wallpapi import evidence_log, sql, storage
+from wallpapi import evidence_log, pool, sql, storage
 from wallpapi.files import url_suffix, write_atomically
+from wallpapi.model import Wallpaper
 from wallpapi.taste.clock import Clock, iso_utc
 
 REQUEST_TIMEOUT = 10.0
@@ -292,6 +293,28 @@ def favourite_files(connection: sqlite3.Connection, library_path: Path) -> list[
         )
         for each in favourites
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryFavourite:
+    """One **Favourite** as the Library page shows it: its **Wallpaper**, for the thumbnail and the size its
+    **Shape** comes from, and its date added."""
+
+    wallpaper: Wallpaper
+    added_at: dt.datetime
+
+
+def favourites(connection: sqlite3.Connection) -> tuple[LibraryFavourite, ...]:
+    """Every **Favourite** as its **Wallpaper** and date added, newest first, from one read; an equal date
+    added falls to id order. Unpaged: the Mosaic grid lays it out, and paging waits until it matters."""
+    with storage.read(connection):
+        decided = evidence_log.favourites(connection)
+        recorded = pool.wallpapers(connection, [each.wallpaper_id for each in decided])
+    newest_first = sorted(decided, key=lambda each: each.decided_at, reverse=True)
+    return tuple(
+        LibraryFavourite(wallpaper=recorded[each.wallpaper_id], added_at=each.decided_at)
+        for each in newest_first
+    )
 
 
 def on_disk(path: Path) -> bool:

@@ -312,6 +312,31 @@ def test_only_a_regular_file_is_on_disk(tmp_path: Path) -> None:
     assert not library.on_disk(tmp_path / "folder.jpg")
 
 
+# -- what the Library page reads ------------------------------------------------------------------------
+
+
+def test_the_library_page_reads_each_favourite_as_its_wallpaper_newest_first(rig: LibraryRig) -> None:
+    """The whole **Wallpaper**, for its thumbnail and its size, with its date added; a **Like** is not one."""
+    rig.decide(Verdict.FAVOURITE, TWO)
+    rig.clock.advance(60)
+    rig.decide(Verdict.FAVOURITE, ONE)
+    rig.clock.advance(60)
+    rig.decide(Verdict.LIKE, THREE)
+
+    shown = library.favourites(rig.connection)
+
+    assert [(each.wallpaper, each.added_at) for each in shown] == [
+        (wallpaper(ONE), FIXED_NOW + dt.timedelta(seconds=60)),
+        (wallpaper(TWO), FIXED_NOW),
+    ]
+
+
+def test_the_library_page_reads_no_favourites_as_none(rig: LibraryRig) -> None:
+    rig.decide(Verdict.LIKE, ONE)
+
+    assert library.favourites(rig.connection) == ()
+
+
 # -- the workflows call it after the Decision log commits ----------------------------------------------
 
 
