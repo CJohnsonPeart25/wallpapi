@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from wallpapi import pool, settings, storage
+from wallpapi.desktop import FitMode
 from wallpapi.model import Mix
 from wallpapi.settings import (
     DEFAULT_API_CALLS_PER_MINUTE,
@@ -37,6 +38,7 @@ from wallpapi.settings import (
     ShapeForm,
     ShapeFormRow,
 )
+from wallpapi.taste.match import Match
 from wallpapi.taste.shape import Shape
 
 Reason = SettingsRefused.Reason
@@ -91,6 +93,8 @@ REFUSALS = [
     *[("rotation_interval", bad, Reason.NOT_A_CHOICE) for bad in ("15", "1800.0", "half an hour", "")],
     *[("rotation_paused", bad, Reason.NOT_A_CHOICE) for bad in ("yes", "true", "1", "")],
     *[("rotation_mode", bad, Reason.NOT_A_CHOICE) for bad in ("journey", "Date added", "")],
+    *[("rotation_match", bad, Reason.NOT_A_CHOICE) for bad in ("exact pixels", "Any shape", "loose", "")],
+    *[("fit_mode", bad, Reason.NOT_A_CHOICE) for bad in ("tile", "span", "Fill", "center", "")],
 ]
 
 
@@ -158,6 +162,9 @@ def test_an_invalid_value_is_refused_with_a_reason_and_words_and_changes_nothing
         pytest.param({"rotation": True}, {"rotation": True}, id="rotation on, typed"),
         pytest.param({"rotation_interval": "10"}, {"rotation_interval": 10}, id="the shortest interval"),
         pytest.param({"rotation_interval": 86400}, {"rotation_interval": 86400}, id="the longest interval"),
+        pytest.param({"rotation_match": "exact"}, {"rotation_match": Match.EXACT}, id="exact pixels"),
+        pytest.param({"rotation_match": " any_shape "}, {"rotation_match": Match.ANY_SHAPE}, id="any shape"),
+        pytest.param({"fit_mode": "centre"}, {"fit_mode": FitMode.CENTRE}, id="centre"),
     ],
 )
 def test_a_valid_value_is_saved_typed_and_read_back(
@@ -297,7 +304,7 @@ def test_the_form_is_the_table_grouped_by_section_in_declaration_order() -> None
         ("Pool", ["pool_target_size", "api_calls_per_minute"]),
         ("Scoring", ["similarity_radius", "similarity_decay"]),
         ("Thumbnails", ["thumbnail_cache_max_mb"]),
-        ("Rotation", ["rotation", "rotation_mode", "rotation_interval"]),
+        ("Rotation", ["rotation", "rotation_mode", "rotation_interval", "rotation_match", "fit_mode"]),
     ]
     assert [section.intro is not None for section, _ in sections] == [False, True, False, True, False, True]
 
@@ -320,8 +327,10 @@ def test_every_form_field_says_how_the_form_shows_it() -> None:
         "rotation": None,
         "rotation_mode": None,
         "rotation_interval": None,
+        "rotation_match": None,
+        "fit_mode": None,
     }
-    assert choices == {"rotation", "rotation_mode", "rotation_interval"}
+    assert choices == {"rotation", "rotation_mode", "rotation_interval", "rotation_match", "fit_mode"}
     assert all(field.label and field.help for field in settings.FORM_FIELDS)
 
 
@@ -346,6 +355,20 @@ def test_rotation_is_on_by_default_and_intervals_each_divide_the_next() -> None:
     assert intervals[0] == 10
     assert all(later % earlier == 0 for earlier, later in itertools.pairwise(intervals))
     assert str(Settings.rotation_interval.default) in {text for text, _ in Settings.rotation_interval.choices}
+
+
+def test_the_match_is_same_ratio_at_least_as_large_and_the_fit_mode_fill_by_default() -> None:
+    """The spec's defaults: a picture may shrink to fit but never be blown up, and no black bars unless asked
+    for. All four of each are offered, in the spec's order."""
+    assert settings.seeds()["rotation_match"] == "at_least"
+    assert settings.seeds()["fit_mode"] == "fill"
+    assert [text for text, _ in Settings.rotation_match.choices] == [
+        "exact",
+        "at_least",
+        "same_ratio",
+        "any_shape",
+    ]
+    assert [text for text, _ in Settings.fit_mode.choices] == ["fill", "fit", "stretch", "centre"]
 
 
 def test_the_help_fills_in_the_fields_own_bounds() -> None:

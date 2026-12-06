@@ -18,12 +18,13 @@ import pytest
 
 from tests.conftest import FIXED_NOW, Harness, LibraryRig, favourite_ids, library_rig, live, make_harness
 from tests.fakes import FakeLibraryWriter, catalogue_of, wallpaper
-from wallpapi import evidence_log, library, lineup, settings, workflows
+from wallpapi import evidence_log, library, lineup, settings, storage, workflows
 from wallpapi.batches import Batch
 from wallpapi.evidence_log import HistoryEntry
 from wallpapi.library import Library
 from wallpapi.lineup import Gauntleted, Lineup, Ordered, Picked
 from wallpapi.model import Verdict
+from wallpapi.taste.shape import Shape
 
 ONE, TWO, THREE = (w.id for w in catalogue_of(3))
 
@@ -282,6 +283,32 @@ def test_each_favourite_comes_with_its_date_added_and_its_recorded_file(rig: Lib
         (TWO, added[TWO], (rig.library_path / f"{TWO}.jpg").resolve()),
     ]
     assert added[TWO] < added[ONE]
+
+
+def test_each_favourite_comes_with_its_wallpaper_s_size_for_the_match(
+    tmp_path: Path, writer: FakeLibraryWriter
+) -> None:
+    """From the read that fetches its file, not a second resolution of the **Favourites** (invariant 4)."""
+    portrait, landscape = (
+        wallpaper("wp0001", width=2160, height=3840),
+        wallpaper("wp0002", width=5120, height=2880),
+    )
+    with library_rig(tmp_path, writer, (landscape,)) as made:
+        with storage.write(made.connection) as write:
+            portrait_too = (
+                *settings.DEFAULT_SHAPES,
+                Shape(ratios=("9x16",), min_width=1080, min_height=1920),
+            )
+            assert isinstance(settings.update(write, shapes=portrait_too), settings.Settings)
+        made.admit((portrait,))
+        made.decide(Verdict.FAVOURITE, "wp0001", "wp0002")
+
+        files = library.favourite_files(made.connection, made.library_path)
+
+    assert [(each.wallpaper_id, each.width, each.height, each.path) for each in files] == [
+        ("wp0001", 2160, 3840, None),
+        ("wp0002", 5120, 2880, None),
+    ]
 
 
 def test_a_favourite_with_no_recorded_file_has_no_path(rig: LibraryRig) -> None:

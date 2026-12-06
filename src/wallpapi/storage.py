@@ -17,7 +17,7 @@ from wallpapi import evidence_log, settings
 from wallpapi.taste.judgement import Judgement, Shown, instant
 from wallpapi.taste.verdict_grid import VERDICT_GRID_V0, LegacyEntry, LegacyTileResponse
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 """The last numbered step. Steps apply by number, in order, so the numbers stay contiguous."""
 
 
@@ -237,6 +237,8 @@ def _steps() -> tuple[tuple[_Step, ...], ...]:
         (*((statement, ()) for statement in _MIGRATION_21), *seed_settings),
         # 22: the **Favourite** a static **Display** shows (ADR 0036).
         ((_MIGRATION_22, ()), *seed_settings),
+        # 23: each unlinked **Display**'s own **Match**, and the linked **Match** and the fit mode (ADR 0037).
+        (*((statement, ()) for statement in _MIGRATION_23), *seed_settings),
     )
 
 
@@ -691,6 +693,16 @@ _MIGRATION_22 = "ALTER TABLE displays ADD COLUMN static_wallpaper_id TEXT"
 """Migration 22: the **Favourite** a static **Display** shows, NULL unless the row's own **mode** is static
 (ADR 0036). No foreign key, as for the picture shown: a static **Display** keeps its choice whatever the log
 says, and the Library page says why when it is no longer a **Favourite**.
+"""
+
+
+_MIGRATION_23 = (
+    "ALTER TABLE displays ADD COLUMN match_rule TEXT",
+    "UPDATE displays SET match_rule = 'at_least' WHERE linked = 0",
+)
+"""Migration 23: a **Display**'s own **Match** (ADR 0037), NULL while linked like its other settings of its
+own. An unlinked row holds every one of them (ADR 0035), so it takes the default; a linked one uses the linked
+**Match**, seeded with the fit mode. `match_rule`, because SQLite reserves `MATCH`.
 """
 
 

@@ -751,6 +751,8 @@ def test_migration_20_adds_no_displays_and_seeds_rotation_on(db_path: Path) -> N
         "rotation_interval": "1800",
         "rotation_paused": "off",
         "rotation_mode": "date_added",
+        # Every seeding step seeds today's settings, so a later one's appears here too.
+        "rotation_match": "at_least",
     }
 
 
@@ -792,3 +794,42 @@ def test_migration_22_gives_every_display_it_finds_no_static_favourite(db_path: 
             "SELECT static_wallpaper_id, linked, mode, interval_seconds, current_wallpaper_id FROM displays"
         ).fetchone()
     assert tuple(row) == (None, 0, "date_added", 60, "wp0001")
+
+
+def test_migration_23_gives_each_unlinked_display_the_default_match_and_a_linked_one_none(
+    db_path: Path,
+) -> None:
+    """An unlinked row holds every setting of its own (ADR 0035), so it takes the default **Match**; a linked
+    row holds none and uses the linked one, seeded with the fit mode. The rest of each row is untouched."""
+    with raw_connection(db_path) as connection:
+        storage.migrate(connection, to=22)
+        connection.executemany(
+            "INSERT INTO displays (id, x, y, width, height, last_seen_at, current_wallpaper_id, "
+            "current_added_at, next_change_at, linked, mode, interval_seconds, paused) "
+            "VALUES (?, 0, 0, 1920, 1080, ?, 'wp0001', ?, ?, ?, ?, ?, ?)",
+            [
+                ("LEFT", *_SHOWN, 0, "date_added", 60, 0),
+                ("RIGHT", *_SHOWN, 1, None, None, None),
+            ],
+        )
+
+        storage.migrate(connection)
+
+        rows = connection.execute(
+            "SELECT id, match_rule, linked, mode, interval_seconds, current_wallpaper_id FROM displays "
+            "ORDER BY id"
+        ).fetchall()
+        stored = dict(
+            connection.execute(
+                "SELECT key, value FROM settings WHERE key IN ('rotation_match', 'fit_mode')"
+            ).fetchall()
+        )
+    assert [tuple(row) for row in rows] == [
+        ("LEFT", "at_least", 0, "date_added", 60, "wp0001"),
+        ("RIGHT", None, 1, None, None, "wp0001"),
+    ]
+    assert stored == {"rotation_match": "at_least", "fit_mode": "fill"}
+
+
+_SHOWN = ("2026-12-05T10:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-05T10:30:00+00:00")
+"""A **Display** row's last seen, its picture's date added and its next change, for a migration test."""

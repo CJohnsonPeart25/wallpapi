@@ -20,7 +20,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, NoReturn, Self, cast, overload
 
+from wallpapi.desktop import FitMode
 from wallpapi.model import Mix
+from wallpapi.taste.match import Match
 from wallpapi.taste.ring import Mode
 from wallpapi.taste.shape import Shape, ratio_value
 
@@ -387,6 +389,22 @@ ROTATION_MODES: Final = ((Mode.DATE_ADDED, "Date added"),)
 label; random and journey join date added. Not static: a **Display** becomes static only through Show on
 Display, on the **Favourite** chosen, and never linked, which would put one picture on every monitor
 (ADR 0036)."""
+
+ROTATION_MATCHES: Final = (
+    (Match.EXACT, "Exact pixels"),
+    (Match.AT_LEAST, "Same ratio, at least as large"),
+    (Match.SAME_RATIO, "Same ratio, any size"),
+    (Match.ANY_SHAPE, "Any shape"),
+)
+"""The **Matches** the **Linked settings** and an unlinked **Display** can be given, each with its label."""
+
+FIT_MODES: Final = (
+    (FitMode.FILL, "Fill"),
+    (FitMode.FIT, "Fit"),
+    (FitMode.STRETCH, "Stretch"),
+    (FitMode.CENTRE, "Centre"),
+)
+"""The fit modes, each with its label: one for every **Display**, since Windows has one."""
 
 
 def _whole(
@@ -757,6 +775,25 @@ class Settings:
         help="Displays change together on one shared schedule. Linked displays all use this mode and "
         "interval; an unlinked one has its own, on the Library page. A new interval applies after each "
         "display's next change.",
+    )
+    rotation_match = _choice(
+        default=Match.AT_LEAST,
+        options=ROTATION_MATCHES,
+        message="Choose one of the listed matches.",
+        section=_ROTATION,
+        label="Match",
+        help="Which favourites suit a display, by their size against its own. Same ratio, at least as large "
+        "means a picture can shrink to fit but is never blown up. Linked displays all use this match, "
+        "each against its own size; an unlinked one has its own, on the Library page.",
+    )
+    fit_mode = _choice(
+        default=FitMode.FILL,
+        options=FIT_MODES,
+        message="Choose one of the listed fit modes.",
+        section=_ROTATION,
+        label="Fit",
+        help="How every display shows a picture that is not its own shape. Fill crops it to cover the "
+        "screen, fit shows all of it with bars, stretch distorts it, centre shows it at its own size.",
     )
     rotation_paused = Field(
         default=False,

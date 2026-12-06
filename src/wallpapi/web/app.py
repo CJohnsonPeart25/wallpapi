@@ -852,12 +852,13 @@ def save_display(
     display: Annotated[str, Form()],
     mode: Annotated[str, Form()],
     interval: Annotated[str, Form()],
+    match: Annotated[str, Form()],
 ) -> HTMLResponse:
-    """One unlinked **Display**'s own **mode** and interval. The id travels in the form, not the path: a
-    Windows id is a device path. The card offers only the listed choices, and Static only to a static
+    """One unlinked **Display**'s own **mode**, interval and **Match**. The id travels in the form, not the
+    path: a Windows id is a device path. The card offers only the listed choices, and Static only to a static
     **Display** as what it already is, so a refusal is a bare 400 in the setting's words. A static one given
     a rotating **mode** leaves static at the next grid point (ADR 0036)."""
-    refused = workflows.save_display(modules, display, mode=mode, interval=interval)
+    refused = workflows.save_display(modules, display, mode=mode, interval=interval, match=match)
     if refused is not None:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=refused.message)
     return _display_map(request, modules)

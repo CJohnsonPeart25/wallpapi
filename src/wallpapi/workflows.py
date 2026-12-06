@@ -259,10 +259,12 @@ def link_displays(modules: Modules, linked: bool) -> None:
             modules.rotation.unlink_all(write)
 
 
-def save_display(modules: Modules, display_id: str, *, mode: str, interval: str) -> SettingsRefused | None:
-    """One unlinked **Display**'s own **mode** and interval, or why not."""
+def save_display(
+    modules: Modules, display_id: str, *, mode: str, interval: str, match: str
+) -> SettingsRefused | None:
+    """One unlinked **Display**'s own **mode**, interval and **Match**, or why not."""
     with storage.write(modules.connect()) as write:
-        return modules.rotation.save_display(write, display_id, mode=mode, interval=interval)
+        return modules.rotation.save_display(write, display_id, mode=mode, interval=interval, match=match)
 
 
 def next_display(modules: Modules, display_id: str) -> None:

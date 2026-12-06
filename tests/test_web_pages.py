@@ -570,7 +570,7 @@ def test_linked_displays_show_the_switch_on_and_an_unlink_each_and_unlinked_ones
     with serving(harness) as client:
         linked = _displays_article(client)
         workflows.link_displays(harness.modules, False)
-        workflows.save_display(harness.modules, RIGHT.id, mode="date_added", interval="60")
+        workflows.save_display(harness.modules, RIGHT.id, mode="date_added", interval="60", match="at_least")
         workflows.pause_display(harness.modules, RIGHT.id)
         unlinked = _displays_article(client)
 

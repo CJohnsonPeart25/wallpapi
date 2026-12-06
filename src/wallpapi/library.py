@@ -261,16 +261,21 @@ class DownloadingLibraryWriter:
 
 @dataclass(frozen=True, slots=True)
 class FavouriteFile:
-    """One **Favourite** as the rotation reads it: its date added, and its recorded file once confined to
-    today's **Library path**, or `None` when it has no record or the record is outside it."""
+    """One **Favourite** as the rotation reads it: its date added, its **Wallpaper**'s width and height for
+    the **Match**, and its recorded file once confined to today's **Library path**, or `None` when it has no
+    record or the record is outside it."""
 
     wallpaper_id: str
     added_at: dt.datetime
+    width: int
+    height: int
     path: Path | None
 
 
 def favourite_files(connection: sqlite3.Connection, library_path: Path) -> list[FavouriteFile]:
-    """Every **Favourite** with its date added and its confined recorded file, in id order, from one read.
+    """Every **Favourite** with its date added, its size and its confined recorded file, in id order, from
+    one read: the size comes with the file, from the **Wallpaper**'s row, so nothing resolves the
+    **Favourites** twice (invariant 4).
 
     Nothing here stats a path: whether the file is there is `on_disk`'s question, asked only of the few the
     rotation walks to, and only after the guard.
@@ -280,19 +285,29 @@ def favourite_files(connection: sqlite3.Connection, library_path: Path) -> list[
         rows = sql.select_in(
             connection,
             [each.wallpaper_id for each in favourites],
-            lambda marks: f"SELECT wallpaper_id, path FROM library_files WHERE wallpaper_id IN ({marks})",
+            lambda marks: f"{_FAVOURITE_FILES} WHERE w.id IN ({marks})",
         )
-    recorded = {str(row["wallpaper_id"]): Path(str(row["path"])) for row in rows}
+    by_id = {str(row["wallpaper_id"]): row for row in rows}
     return [
         FavouriteFile(
             wallpaper_id=each.wallpaper_id,
             added_at=each.decided_at,
+            width=int(by_id[each.wallpaper_id]["width"]),
+            height=int(by_id[each.wallpaper_id]["height"]),
             path=None
-            if (path := recorded.get(each.wallpaper_id)) is None
-            else confined_to_library(path, library_path),
+            if (path := by_id[each.wallpaper_id]["path"]) is None
+            else confined_to_library(Path(str(path)), library_path),
         )
         for each in favourites
     ]
+
+
+_FAVOURITE_FILES = """
+SELECT w.id AS wallpaper_id, w.width AS width, w.height AS height, f.path AS path
+FROM wallpapers AS w
+LEFT JOIN library_files AS f ON f.wallpaper_id = w.id
+"""
+"""A **Favourite**'s size and its recorded file, if it has one; `favourite_files` adds which ids."""
 
 
 @dataclass(frozen=True, slots=True)

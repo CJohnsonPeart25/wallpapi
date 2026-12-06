@@ -45,6 +45,7 @@ from wallpapi.library import FavouriteFile
 from wallpapi.model import Verdict
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
+from wallpapi.taste.match import Match
 from wallpapi.taste.ring import Added, Mode, date_added, onward
 
 THREAD_NAME = "wallpapi-rotation"
@@ -60,8 +61,8 @@ most (invariant 12)."""
 @dataclass(frozen=True, slots=True)
 class DisplayRow:
     """One remembered **Display**, attached or not, as the Display map lists it: its id, last position and
-    pixel size, and whether it is linked. Its own **mode**, interval in seconds and paused are `None` while
-    it is linked."""
+    pixel size, and whether it is linked. Its own **mode**, interval in seconds, paused and **Match** are
+    `None` while it is linked."""
 
     id: str
     x: int
@@ -72,6 +73,7 @@ class DisplayRow:
     mode: Mode | None
     interval: int | None
     paused: bool | None
+    match: Match | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,9 +250,7 @@ class Rotation:
         """Give every linked **Display** settings of its own: a copy of the **Linked settings**, its schedule
         left as it is, so nothing on screen changes at the switch."""
         linked = settings.get(write)
-        write.execute(
-            _UNLINK, (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused))
-        )
+        write.execute(_UNLINK, (*_linked_own(linked),))
 
     def unlink_display(self, write: sqlite3.Connection, display_id: str) -> None:
         """Unlink for one **Display**: a copy of the **Linked settings** in its row alone, as `unlink_all`
@@ -259,7 +259,7 @@ class Rotation:
         linked = settings.get(write)
         write.execute(
             f"{_UNLINK} AND id = ?",
-            (linked.rotation_mode.value, linked.rotation_interval, int(linked.rotation_paused), display_id),
+            (*_linked_own(linked), display_id),
         )
 
     def show_on_display(
@@ -300,21 +300,27 @@ class Rotation:
         return int(linked.rotation_paused), iso_utc(resumed)
 
     def save_display(
-        self, write: sqlite3.Connection, display_id: str, *, mode: str, interval: str
+        self, write: sqlite3.Connection, display_id: str, *, mode: str, interval: str, match: str
     ) -> SettingsRefused | None:
-        """An unlinked **Display**'s own **mode** and interval, checked by the same rules as the linked ones,
-        so the choices and their refusals are one table. A refusal writes nothing; a linked **Display** is
-        left alone. Its schedule is left as it is: a new interval applies after its next change. A static one
-        leaves static, its picture kept until the next point on the shared schedule of its interval, from
-        where the walk carries on (ADR 0036)."""
+        """An unlinked **Display**'s own **mode**, interval and **Match**, checked by the same rules as the
+        linked ones, so the choices and their refusals are one table. A refusal writes nothing; a linked
+        **Display** is left alone. Its schedule is left as it is: a new interval applies after its next
+        change. A static one leaves static, its picture kept until the next point on the shared schedule of
+        its interval, from where the walk carries on (ADR 0036)."""
         chosen_mode = Settings.rotation_mode.parse(mode)
         if isinstance(chosen_mode, SettingsRefused.Reason):
             return SettingsRefused(reason=chosen_mode, field=Settings.rotation_mode.key)
         chosen_interval = Settings.rotation_interval.parse(interval)
         if isinstance(chosen_interval, SettingsRefused.Reason):
             return SettingsRefused(reason=chosen_interval, field=Settings.rotation_interval.key)
+        chosen_match = Settings.rotation_match.parse(match)
+        if isinstance(chosen_match, SettingsRefused.Reason):
+            return SettingsRefused(reason=chosen_match, field=Settings.rotation_match.key)
         resumed = _following(self._clock.now(), dt.timedelta(seconds=chosen_interval))
-        write.execute(_SAVE_DISPLAY, (iso_utc(resumed), chosen_mode.value, chosen_interval, display_id))
+        write.execute(
+            _SAVE_DISPLAY,
+            (iso_utc(resumed), chosen_mode.value, chosen_interval, chosen_match.value, display_id),
+        )
         return None
 
     def next_display(self, write: sqlite3.Connection, display_id: str) -> None:
@@ -363,10 +369,11 @@ def displays(connection: sqlite3.Connection) -> tuple[DisplayRow, ...]:
             mode=None if row["mode"] is None else _mode(str(row["mode"])),
             interval=None if row["interval_seconds"] is None else int(row["interval_seconds"]),
             paused=None if row["paused"] is None else bool(row["paused"]),
+            match=None if row["match_rule"] is None else _match(str(row["match_rule"])),
         )
         for row in connection.execute(
-            "SELECT id, x, y, width, height, linked, mode, interval_seconds, paused FROM displays "
-            "ORDER BY x, y, id"
+            "SELECT id, x, y, width, height, linked, mode, interval_seconds, paused, match_rule "
+            "FROM displays ORDER BY x, y, id"
         )
     )
 
@@ -375,6 +382,11 @@ def _mode(stored: str) -> Mode:
     """A stored **mode**, or the default for a row edited by hand into something else. Static is one: a
     **Display**'s own, never the **Linked settings**'."""
     return Mode(stored) if stored in Mode else Settings.rotation_mode.default
+
+
+def _match(stored: str) -> Match:
+    """A stored **Match**, or the default for a row edited by hand into something else."""
+    return Match(stored) if stored in Match else Settings.rotation_match.default
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
@@ -543,7 +555,20 @@ _MOVABLE = f"current_wallpaper_id IS NOT NULL AND NOT {_SETTLED}"
 """A **Display** Next and Resume move: one showing a picture, and not static on it."""
 
 
-_UNLINK = "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ? WHERE linked = 1"
+def _linked_own(linked: Settings) -> tuple[str, int, int, str]:
+    """`_UNLINK`'s values: the **Linked settings** a row copies when it is unlinked."""
+    return (
+        linked.rotation_mode.value,
+        linked.rotation_interval,
+        int(linked.rotation_paused),
+        linked.rotation_match.value,
+    )
+
+
+_UNLINK = (
+    "UPDATE displays SET linked = 0, mode = ?, interval_seconds = ?, paused = ?, match_rule = ? "
+    "WHERE linked = 1"
+)
 """A copy of the **Linked settings** into each linked row the caller's condition leaves."""
 
 
@@ -554,7 +579,8 @@ UPDATE displays SET
         WHEN (paused = 1 OR {_STATIC}) AND current_wallpaper_id IS NOT NULL THEN ?
         ELSE next_change_at
     END,
-    linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL, static_wallpaper_id = NULL
+    linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL, static_wallpaper_id = NULL,
+    match_rule = NULL
 WHERE linked = 0
 """
 """Unlinked rows back on the **Linked settings**. One that had no next change of its own, paused or static,
@@ -567,7 +593,7 @@ UPDATE displays SET
         WHEN {_STATIC} AND paused IS NOT 1 AND current_wallpaper_id IS NOT NULL THEN ?
         ELSE next_change_at
     END,
-    mode = ?, interval_seconds = ?, static_wallpaper_id = NULL
+    mode = ?, interval_seconds = ?, match_rule = ?, static_wallpaper_id = NULL
 WHERE id = ? AND linked = 0
 """
 """An unlinked row's own **mode** and interval. A static one leaving static is given the next point on the

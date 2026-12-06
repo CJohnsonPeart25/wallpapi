@@ -21,6 +21,7 @@ from tests.fakes import FakeDesktop, FakeLibraryWriter, catalogue_of
 from wallpapi import rotation, settings, storage
 from wallpapi.desktop import Display
 from wallpapi.model import Verdict
+from wallpapi.taste.match import Match
 from wallpapi.taste.ring import Mode
 
 LEFT = Display(r"\\?\DISPLAY#LEFT", x=-1920, y=0, width=1920, height=1080)
@@ -132,7 +133,10 @@ def _link(rig: RotationRig) -> None:
 def _own_interval(rig: RotationRig, display: Display, seconds: int) -> None:
     """An unlinked **Display**'s own interval, saved as the page posts it."""
     with storage.write(rig.library.connection) as write:
-        assert rig.rotation.save_display(write, display.id, mode="date_added", interval=str(seconds)) is None
+        saved = rig.rotation.save_display(
+            write, display.id, mode="date_added", interval=str(seconds), match=Match.AT_LEAST.value
+        )
+        assert saved is None
 
 
 def _press(rig: RotationRig, control: str, display: Display) -> None:
@@ -680,12 +684,55 @@ def test_an_unlinked_display_refuses_an_interval_off_the_list_and_keeps_its_own(
     _unlink(rig)
 
     with storage.write(rig.library.connection) as write:
-        refused = rig.rotation.save_display(write, LEFT.id, mode="date_added", interval="15")
+        refused = rig.rotation.save_display(
+            write, LEFT.id, mode="date_added", interval="15", match="at_least"
+        )
 
     assert refused == settings.SettingsRefused(
         reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_interval"
     )
     assert [row.interval for row in rotation.displays(rig.library.connection)] == [INTERVAL, INTERVAL]
+
+
+def _matches(rig: RotationRig) -> list[tuple[bool, Match | None]]:
+    """Each remembered **Display**'s linked and own **Match**, in `displays` order."""
+    return [(row.linked, row.match) for row in rotation.displays(rig.library.connection)]
+
+
+def test_unlinking_copies_the_linked_match_and_linking_clears_it(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    rig.save(rotation_match="same_ratio")
+
+    _press(rig, "unlink", LEFT)
+    assert _matches(rig) == [(False, Match.SAME_RATIO), (True, None)]
+    _unlink(rig)
+    assert _matches(rig) == [(False, Match.SAME_RATIO), (False, Match.SAME_RATIO)]
+
+    _press(rig, "link", LEFT)
+    assert _matches(rig) == [(True, None), (False, Match.SAME_RATIO)]
+    _link(rig)
+    assert _matches(rig) == [(True, None), (True, None)]
+
+
+def test_an_unlinked_display_saves_its_own_match_and_refuses_one_off_the_list(rig: RotationRig) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    _unlink(rig)
+
+    with storage.write(rig.library.connection) as write:
+        saved = rig.rotation.save_display(
+            write, LEFT.id, mode="date_added", interval=str(INTERVAL), match="any_shape"
+        )
+        refused = rig.rotation.save_display(
+            write, RIGHT.id, mode="date_added", interval=str(INTERVAL), match="squarish"
+        )
+
+    assert saved is None
+    assert refused == settings.SettingsRefused(
+        reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_match"
+    )
+    assert _matches(rig) == [(False, Match.ANY_SHAPE), (False, Match.AT_LEAST)]
 
 
 def _show_on(rig: RotationRig, display: Display, wallpaper_id: str) -> rotation.ShowRefused | None:

@@ -1722,7 +1722,8 @@ def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_thei
     with serving(harness) as client:
         client.post("/rotation/link", data={"linked": "off"})
         saved = client.post(
-            "/rotation/display", data={"display": LEFT.id, "mode": "date_added", "interval": "60"}
+            "/rotation/display",
+            data={"display": LEFT.id, "mode": "date_added", "interval": "60", "match": "at_least"},
         )
 
     assert saved.status_code == HTTPStatus.OK
@@ -1738,7 +1739,8 @@ def test_a_refused_display_save_says_why_and_writes_nothing(db_path: Path, tmp_p
     with serving(harness) as client:
         client.post("/rotation/link", data={"linked": "off"})
         refused = client.post(
-            "/rotation/display", data={"display": LEFT.id, "mode": "date_added", "interval": "7"}
+            "/rotation/display",
+            data={"display": LEFT.id, "mode": "date_added", "interval": "7", "match": "at_least"},
         )
 
     assert refused.status_code == HTTPStatus.BAD_REQUEST
