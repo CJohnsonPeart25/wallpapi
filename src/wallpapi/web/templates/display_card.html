@@ -10,10 +10,11 @@
 
   The controls follow what the **Display** is (ADR 0035, ADR 0036), and none shows while rotation is off:
   - linked: Unlink, which copies the **Linked settings** into this one alone;
-  - unlinked: its own **mode** and interval lists, Next, Pause or Resume, and Link;
+  - unlinked: its own **mode**, interval and **Match** lists, Next, Pause or Resume, and Link;
   - static: its **mode** list, offering Static as the current choice and the rotating **modes** to leave
     it, and Link. No Next and no Pause, because a static **Display** never advances. Static is never
-    offered to a rotating one: a **Display** becomes static through Show on Display alone.
+    offered to a rotating one: a **Display** becomes static through Show on Display alone. Its interval
+    and **Match** ride along hidden: static shows its **Favourite** whatever the **Match** (ADR 0037).
 
   The id travels in the form or in `hx-vals`, not the path, because a Windows id is a device path with `\`,
   `?` and `#` in it; `tojson` escapes it for the attribute. Changing a list saves at once
@@ -90,6 +91,7 @@
       </select>
       {% if static %}
         <input type="hidden" name="interval" value="{{ row.interval }}" />
+        <input type="hidden" name="match" value="{{ state.match }}" />
       {% else %}
         <label for="display-{{ number }}-interval">Change every</label>
         <select id="display-{{ number }}-interval" name="interval">
@@ -97,6 +99,12 @@
           <option value="{{ value }}"{% if value == row.interval | string %} selected{% endif %}>
             {{- label -}}
           </option>
+          {%- endfor %}
+        </select>
+        <label for="display-{{ number }}-match">Match</label>
+        <select id="display-{{ number }}-match" name="match">
+          {%- for value, label in match_choices %}
+          <option value="{{ value }}"{% if value == state.match %} selected{% endif %}>{{ label }}</option>
           {%- endfor %}
         </select>
       {% endif %}

@@ -944,6 +944,26 @@ def test_show_on_display_refuses_what_is_not_a_favourite_and_writes_nothing(rig:
     assert [row.linked for row in rotation.displays(rig.library.connection)] == [True, True]
 
 
+def test_show_on_display_refuses_a_favourite_the_display_does_not_fit_by_the_match_in_force(
+    rig: RotationRig,
+) -> None:
+    """The **Match** in force: the linked one for a linked **Display**, its own once unlinked. A refusal
+    writes nothing, so the **Display** stays linked and walking (ADR 0037)."""
+    _portraits(rig, "pt0001")
+    _favourite(rig, "wp0001", "pt0001")
+    _tick(rig)
+
+    refused = _show_on(rig, LEFT, "pt0001")
+    rows = [(row.linked, row.mode) for row in rotation.displays(rig.library.connection)]
+    _press(rig, "unlink", RIGHT)
+    _own_match(rig, RIGHT, Match.ANY_SHAPE)
+
+    assert refused == rotation.ShowRefused.DOES_NOT_FIT
+    assert rows == [(True, None), (True, None)]
+    assert _show_on(rig, LEFT, "wp0001") is None
+    assert _show_on(rig, RIGHT, "pt0001") is None
+
+
 def test_static_on_a_favourite_whose_file_is_missing_keeps_what_it_shows_until_the_file_is_there(
     rig: RotationRig,
 ) -> None:

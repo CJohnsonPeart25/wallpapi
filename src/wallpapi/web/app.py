@@ -129,11 +129,13 @@ wrong. Absence is the card's mark, not a reason, and rotation off is said once f
 
 @dataclass(frozen=True, slots=True)
 class LibraryTile:
-    """One **Favourite** on the Library page, with the first of today's **Shapes** it fits, or `None`."""
+    """One **Favourite** on the Library page, with the first of today's **Shapes** it fits, or `None`, and
+    the numbers, from 1 in map order, of the remembered **Displays** it suits under each one's **Match**."""
 
     wallpaper: Wallpaper
     added_at: dt.datetime
     shape: Shape | None
+    fits_on: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,13 +349,11 @@ def _pool_reset_context(connection: sqlite3.Connection) -> dict[str, object]:
     return {"pool_size": pool.size(connection), "live": batches.live(connection)}
 
 
-def _map_context(modules: Modules) -> dict[str, object]:
-    """What the Display map shows: every **Display**'s card, rotation on or off, and nothing to press while
-    it is off. The Link Displays switch is on while every remembered **Display** is linked, so on with
-    none."""
-    connection = modules.connect()
-    current = settings.get(connection)
-    states = modules.rotation.display_map(connection)
+def _map_context(modules: Modules, states: Sequence[DisplayState]) -> dict[str, object]:
+    """What the Display map shows of `states`: every **Display**'s card, rotation on or off, and nothing to
+    press while it is off. The Link Displays switch is on while every remembered **Display** is linked, so
+    on with none."""
+    current = settings.get(modules.connect())
     modes = dict(Settings.rotation_mode.choices)
     intervals = {int(value): label for value, label in Settings.rotation_interval.choices}
     linked_label = f"{modes[current.rotation_mode]}, every {intervals[current.rotation_interval]}"
@@ -379,13 +379,15 @@ def _map_context(modules: Modules) -> dict[str, object]:
         "static_choice": (Mode.STATIC.value, STATIC_LABEL),
         "mode_choices": Settings.rotation_mode.choices,
         "interval_choices": Settings.rotation_interval.choices,
+        "match_choices": Settings.rotation_match.choices,
         "unavailable_words": UNAVAILABLE_WORDS,
     }
 
 
 def _display_map(request: Request, modules: Modules) -> HTMLResponse:
     """The Display map as it now stands, for a control to swap in over it."""
-    return templates.TemplateResponse(request, "display_map.html", _map_context(modules))
+    states = modules.rotation.display_map(modules.connect())
+    return templates.TemplateResponse(request, "display_map.html", _map_context(modules, states))
 
 
 def _fitted(shown: Wallpaper, shapes: Sequence[Shape]) -> Shape | None:
@@ -792,15 +794,26 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
 
 @router.get("/library", response_class=HTMLResponse)
 def library_page(request: Request, modules: Wired) -> HTMLResponse:
-    """The Library page: the Display map, then every **Favourite**, newest first, with its **Shape**."""
+    """The Library page: the Display map, then every **Favourite**, newest first, with its **Shape** and the
+    **Displays** it fits."""
     connection = modules.connect()
     shapes = settings.get(connection).shapes
+    states = modules.rotation.display_map(connection)
     favourites = [
-        LibraryTile(each.wallpaper, each.added_at, _fitted(each.wallpaper, shapes))
+        LibraryTile(
+            each.wallpaper,
+            each.added_at,
+            _fitted(each.wallpaper, shapes),
+            tuple(
+                number
+                for number, state in enumerate(states, start=1)
+                if state.fits(each.wallpaper.width, each.wallpaper.height)
+            ),
+        )
         for each in library.favourites(connection)
     ]
     return templates.TemplateResponse(
-        request, "library.html", {"favourites": favourites, **_map_context(modules)}
+        request, "library.html", {"favourites": favourites, **_map_context(modules, states)}
     )
 
 

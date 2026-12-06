@@ -511,6 +511,28 @@ def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_p
     ]
 
 
+def test_the_settings_page_offers_the_linked_match_and_the_fit_mode_with_the_stored_ones_chosen(
+    db_path: Path,
+) -> None:
+    harness = make_harness(db_path)
+    workflows.save_settings(harness.modules, rotation_match="same_ratio", fit_mode="fit")
+
+    with serving(harness) as client:
+        page = client.get("/settings").text
+
+    def offered(name: str) -> list[tuple[str, str]]:
+        select = page.split(f'<select id="{name}" name="{name}">', 1)[1].split("</select>", 1)[0]
+        return re.findall(r'<option value="(\w+)"( selected)?>', select)
+
+    assert offered("rotation_match") == [
+        ("exact", ""),
+        ("at_least", ""),
+        ("same_ratio", " selected"),
+        ("any_shape", ""),
+    ]
+    assert offered("fit_mode") == [("fill", ""), ("fit", " selected"), ("stretch", ""), ("centre", "")]
+
+
 @pytest.mark.parametrize(
     ("stored", "offered"),
     [
@@ -570,7 +592,9 @@ def test_linked_displays_show_the_switch_on_and_an_unlink_each_and_unlinked_ones
     with serving(harness) as client:
         linked = _displays_article(client)
         workflows.link_displays(harness.modules, False)
-        workflows.save_display(harness.modules, RIGHT.id, mode="date_added", interval="60", match="at_least")
+        workflows.save_display(
+            harness.modules, RIGHT.id, mode="date_added", interval="60", match="same_ratio"
+        )
         workflows.pause_display(harness.modules, RIGHT.id)
         unlinked = _displays_article(client)
 
@@ -585,8 +609,14 @@ def test_linked_displays_show_the_switch_on_and_an_unlink_each_and_unlinked_ones
     assert list(cards) == [LEFT.id, RIGHT.id]
     assert f'name="display" value="{RIGHT.id}"' in cards[RIGHT.id]
     assert [re.findall(r'<option value="(\w+)" selected>', card) for card in cards.values()] == [
-        ["date_added", "1800"],
-        ["date_added", "60"],
+        ["date_added", "1800", "at_least"],
+        ["date_added", "60", "same_ratio"],
+    ]
+    assert re.findall(r'<option value="(\w+)"', cards[LEFT.id].split('name="match">', 1)[1]) == [
+        "exact",
+        "at_least",
+        "same_ratio",
+        "any_shape",
     ]
     assert [_controls(card) for card in cards.values()] == [
         {"data-rotation-display-next", "data-rotation-display-pause", "data-rotation-display-link"},
@@ -643,14 +673,29 @@ def _words(markup: str) -> str:
     return " ".join(markup.split())
 
 
-def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a_show_on_per_display(
+def _tiles(page: str) -> dict[str, str]:
+    """Each **Favourite**'s tile on the Library page, by id, in the order the page shows them."""
+    favourites = page.split("<h2>Favourites</h2>", 1)[1].split("</article>", 1)[0]
+    return dict(re.findall(r'data-favourite="(\w+)"(.*?)</li>', favourites, flags=re.DOTALL))
+
+
+def _fits_line(tile: str) -> str:
+    return _words(re.findall(r"<small data-fits>(.*?)</small>", tile, re.DOTALL)[0])
+
+
+def _show_on(tile: str) -> list[str]:
+    return re.findall(r'data-show-on="([^"]+)"', tile)
+
+
+def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a_show_on_per_display_it_fits(
     db_path: Path, tmp_path: Path
 ) -> None:
-    """Its **Shape** is the first of today's it fits, or none. A **Display** the last **tick** did not see is
-    still offered, and marked, because it shows the **Favourite** on its first **tick** back. Nothing is
-    offered while rotation is off (ADR 0036). The map shows what each **Display** shows, what is up next and
-    when, and where each sits on the desktop; while rotation is off it still shows each card, without its
-    controls or a time."""
+    """Its **Shape** is the first of today's it fits, or none. It is offered on each **Display** its
+    **Match** allows, and says which (ADR 0037). A **Display** the last **tick** did not see is still
+    offered, and marked, because it shows the **Favourite** on its first **tick** back. Nothing is offered
+    while rotation is off (ADR 0036), but each still says which it fits. The map shows what each **Display**
+    shows, what is up next and when, and where each sits on the desktop; while rotation is off it still
+    shows each card, without its controls or a time."""
     harness = _library_harness(db_path, tmp_path)
     original = settings.shape_form(harness.connect()).rows[0].original
     workflows.save_shape(harness.modules, original, ratios="16x9", min_width=2560, min_height=1440)
@@ -662,8 +707,7 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
         workflows.save_settings(harness.modules, rotation="off")
         off = client.get("/library").text
 
-    favourites = page.split("<h2>Favourites</h2>", 1)[1].split("</article>", 1)[0]
-    tiles = dict(re.findall(r'data-favourite="(\w+)"(.*?)</li>', favourites, flags=re.DOTALL))
+    tiles = _tiles(page)
     assert list(tiles) == ["wp0001", "wp0000"]
     assert [
         _words(re.findall(r"<small data-shape>(.*?)</small>", tile, re.DOTALL)[0]) for tile in tiles.values()
@@ -671,9 +715,12 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
         "fits none of your shapes",
         "16x9 from 2560 \N{MULTIPLICATION SIGN} 1440",
     ]
-    assert [re.findall(r'data-show-on="([^"]+)"', tile) for tile in tiles.values()] == [
-        [LEFT.id, RIGHT.id]
-    ] * 2
+    # The 21:9 wp0001 suits neither 16:9 **Display** under the default **Match**.
+    assert [_fits_line(tile) for tile in tiles.values()] == [
+        "Fits none of your displays",
+        "Fits displays 1 and 2",
+    ]
+    assert [_show_on(tile) for tile in tiles.values()] == [[], [LEFT.id, RIGHT.id]]
     assert [_words(label) for label in re.findall(r">(Show on [^<]*)</button>", tiles["wp0000"])] == [
         "Show on 1",
         "Show on 2 (not attached)",
@@ -681,13 +728,16 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     assert """hx-vals='{"display": "DISPLAY#LEFT", "wallpaper": "wp0000"}'""" in tiles["wp0000"]
     cards = _cards(_map_of(page))
     assert [re.findall(r'data-showing="(\w+)"', card) for card in cards.values()] == [["wp0000"]] * 2
-    # The 21:9 wp0001 suits neither 16:9 **Display** under the default **Match**: each walks wp0000 alone.
     assert re.findall(r'data-up-next="(\w+)"', cards[LEFT.id]) == ["wp0000"]
     assert re.search(r"Up next at <time datetime=\"[^\"]+\">[-\d]+ [:\d]+ UTC</time>", cards[LEFT.id])
     assert ["data-absent" in card for card in cards.values()] == [False, True]
     boxes = re.findall(r"left: ([\d.]+)%; top: ([\d.]+)%;\s+width: ([\d.]+)%; height: ([\d.]+)%", page)
     assert boxes == [("0.0", "0.0", "42.86", "75.0"), ("42.86", "0.0", "57.14", "100.0")]
     assert "data-show-on" not in off
+    assert [_fits_line(tile) for tile in _tiles(off).values()] == [
+        "Fits none of your displays",
+        "Fits displays 1 and 2",
+    ]
     off_cards = _cards(_map_of(off))
     assert [re.findall(r'data-showing="(\w+)"', card) for card in off_cards.values()] == [["wp0000"]] * 2
     assert re.findall(r'data-up-next="(\w+)"', off_cards[LEFT.id]) == ["wp0000"]
@@ -696,19 +746,34 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     assert "data-rotation" not in _map_of(off)
 
 
+def test_a_favourite_is_offered_on_each_display_by_that_display_s_own_match(
+    db_path: Path, tmp_path: Path
+) -> None:
+    harness = _library_harness(db_path, tmp_path)
+    workflows.unlink_display(harness.modules, LEFT.id)
+    workflows.save_display(harness.modules, LEFT.id, mode="date_added", interval="1800", match="any_shape")
+
+    with serving(harness) as client:
+        tiles = _tiles(client.get("/library").text)
+
+    assert [_fits_line(tile) for tile in tiles.values()] == ["Fits display 1", "Fits displays 1 and 2"]
+    assert [_show_on(tile) for tile in tiles.values()] == [[LEFT.id], [LEFT.id, RIGHT.id]]
+
+
 def test_a_static_display_offers_its_mode_list_and_link_and_says_when_its_picture_is_no_longer_a_favourite(
     db_path: Path, tmp_path: Path
 ) -> None:
     """Static is offered only as what the **Display** already is, beside the rotating **modes** that leave
-    it; the interval rides along hidden, so leaving keeps the pace. No Next and no Pause: a static
-    **Display** never advances (ADR 0036)."""
+    it; the interval and **Match** ride along hidden, so leaving keeps the pace and the fit. No Next and no
+    Pause: a static **Display** never advances (ADR 0036)."""
     harness = _library_harness(db_path, tmp_path)
-    assert workflows.show_on_display(harness.modules, LEFT.id, WIDE.id) is None
+    # wp0000, the one the 16:9 LEFT fits, which it already shows: static shows it again.
+    assert workflows.show_on_display(harness.modules, LEFT.id, "wp0000") is None
     harness.modules.rotation.tick(harness.connect())
 
     with serving(harness) as client:
         static = _cards(_displays_article(client))[LEFT.id]
-        judge(harness, wp0001=Verdict.LIKE)
+        judge(harness, wp0000=Verdict.LIKE)
         overturned = _cards(_displays_article(client))[LEFT.id]
 
     assert "<p data-mode>Static</p>" in static
@@ -717,8 +782,9 @@ def test_a_static_display_offers_its_mode_list_and_link_and_says_when_its_pictur
         ("date_added", ""),
     ]
     assert '<input type="hidden" name="interval" value="1800" />' in static
+    assert '<input type="hidden" name="match" value="at_least" />' in static
     assert _controls(static) == {"data-rotation-display-link"}
-    assert re.findall(r'data-showing="(\w+)"', static) == [WIDE.id]
+    assert re.findall(r'data-showing="(\w+)"', static) == ["wp0000"]
     assert "data-up-next" not in static
     assert "Shows this favourite until you choose a mode or link it." in static
     assert 'data-unavailable="static_not_a_favourite"' in overturned

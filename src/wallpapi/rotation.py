@@ -45,7 +45,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from wallpapi import evidence_log, library, settings, storage
+from wallpapi import evidence_log, library, pool, settings, storage
 from wallpapi.desktop import Desktop, DesktopError, Display, FitMode
 from wallpapi.library import FavouriteFile
 from wallpapi.model import Verdict
@@ -114,6 +114,10 @@ class ShowRefused(StrEnum):
     NOT_A_DISPLAY = "not_a_display"
     """No **Display** by that id has ever been seen."""
 
+    DOES_NOT_FIT = "does_not_fit"
+    """The **Favourite** does not suit the **Display** under the **Match** in force: a page left open while
+    the **Match** changed (ADR 0037)."""
+
 
 class Unavailable(StrEnum):
     """Why a **Display** has nothing available to show next, as the Library page says it: worked out on read,
@@ -156,14 +160,9 @@ class DisplayState:
     match: Match
 
     def fits(self, width: int, height: int) -> bool:
-        """Whether a picture of `width` by `height` suits this **Display** under its **Match**."""
-        return fits(
-            self.match,
-            width=width,
-            height=height,
-            display_width=self.row.width,
-            display_height=self.row.height,
-        )
+        """Whether a picture of `width` by `height` suits this **Display** under its **Match**, as Show on
+        Display checks it."""
+        return _suits(self.row, self.match, width, height)
 
 
 class Rotation:
@@ -313,17 +312,25 @@ class Rotation:
         """Show on Display: the **Display** becomes static on that **Favourite**, unlinked first if it was
         linked so the others carry on, and due now, so the **tick** shows it within a second. Its own interval
         stays for when it leaves static. Not paused: static never advances anyway, and a paused row would
-        never look again for a missing file. One not attached shows it on its first **tick** back."""
+        never look again for a missing file. One not attached shows it on its first **tick** back. A
+        **Favourite** the **Display** does not fit under the **Match** in force is refused, as the page does
+        not offer it (ADR 0037)."""
         resolved = evidence_log.resolve(write, [wallpaper_id])[wallpaper_id]
         if resolved.verdict is not Verdict.FAVOURITE:
             return ShowRefused.NOT_A_FAVOURITE
+        row = next((each for each in displays(write) if each.id == display_id), None)
+        if row is None:
+            return ShowRefused.NOT_A_DISPLAY
+        picture = pool.wallpapers(write, [wallpaper_id])[wallpaper_id]
+        if not _suits(row, _in_force(row, settings.get(write)), picture.width, picture.height):
+            return ShowRefused.DOES_NOT_FIT
         self.unlink_display(write, display_id)
-        cursor = write.execute(
+        write.execute(
             "UPDATE displays SET mode = ?, static_wallpaper_id = ?, paused = 0, next_change_at = ? "
             "WHERE id = ?",
             (Mode.STATIC.value, wallpaper_id, iso_utc(self._clock.now()), display_id),
         )
-        return ShowRefused.NOT_A_DISPLAY if cursor.rowcount == 0 else None
+        return None
 
     def link_all(self, write: sqlite3.Connection) -> None:
         """Put every unlinked **Display** back on the **Linked settings**, its own cleared. Its schedule takes
@@ -434,6 +441,17 @@ def _match(stored: str) -> Match:
     return Match(stored) if stored in Match else Settings.rotation_match.default
 
 
+def _in_force(row: DisplayRow, chosen: Settings) -> Match:
+    """The **Match** a **Display** goes by: its own once unlinked, else the linked one."""
+    return chosen.rotation_match if row.linked or row.match is None else row.match
+
+
+def _suits(row: DisplayRow, match: Match, width: int, height: int) -> bool:
+    """Whether a picture of `width` by `height` suits a remembered **Display** under `match`, by the size
+    its row last recorded."""
+    return fits(match, width=width, height=height, display_width=row.width, display_height=row.height)
+
+
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
     return {
         str(row["id"]): _Held(
@@ -492,7 +510,7 @@ def _state(
     rotating one walks what its **Match** allows by its remembered size, as the **tick** does."""
     showing = None if was.current is None else was.current.item
     paused = chosen.rotation_paused if row.linked else bool(row.paused)
-    match = row.match or chosen.rotation_match
+    match = _in_force(row, chosen)
     is_attached = _is_attached(row, attached)
     if was.static is None:
         matching = _matching(favourites, match, width=row.width, height=row.height)

@@ -28,6 +28,7 @@ from wallpapi.lineup import LineupRefused
 from wallpapi.model import Mix, Verdict
 from wallpapi.settings import EXPLORE_MIX, MAX_BATCH_SIZE, REFINE_MIX, SettingsRefused
 from wallpapi.taste.gauntlet import GAUNTLET_V1, GauntletResponse, GauntletTile
+from wallpapi.taste.match import Match
 from wallpapi.taste.order import ORDER_V1, OrderTile
 from wallpapi.taste.pick import PICK_V1, PickResponse, PickTile
 from wallpapi.taste.shape import Shape
@@ -1715,7 +1716,7 @@ def test_the_link_switch_unlinks_every_display_and_links_them_again(db_path: Pat
     ]
 
 
-def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_theirs(
+def test_a_display_saved_on_its_own_takes_that_interval_and_match_and_the_others_keep_theirs(
     db_path: Path, tmp_path: Path
 ) -> None:
     harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
@@ -1723,12 +1724,16 @@ def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_thei
         client.post("/rotation/link", data={"linked": "off"})
         saved = client.post(
             "/rotation/display",
-            data={"display": LEFT.id, "mode": "date_added", "interval": "60", "match": "at_least"},
+            data={"display": LEFT.id, "mode": "date_added", "interval": "60", "match": "any_shape"},
         )
 
     assert saved.status_code == HTTPStatus.OK
-    assert {key: row.interval for key, row in _by_id(harness).items()} == {LEFT.id: 60, RIGHT.id: 1800}
+    assert {key: (row.interval, row.match) for key, row in _by_id(harness).items()} == {
+        LEFT.id: (60, Match.ANY_SHAPE),
+        RIGHT.id: (1800, Match.AT_LEAST),
+    }
     assert '<option value="60" selected>' in _card_of(saved.text, LEFT)
+    assert '<option value="any_shape" selected>' in _card_of(saved.text, LEFT)
     assert '<option value="1800" selected>' in _card_of(saved.text, RIGHT)
 
 
@@ -1791,15 +1796,20 @@ def test_show_on_display_answers_with_the_map_and_the_next_tick_shows_that_favou
 
 
 def test_a_refused_show_on_display_answers_400_and_writes_nothing(db_path: Path, tmp_path: Path) -> None:
-    """The page offers only **Favourites** and remembered **Displays**, so only a stale page or a hand-made
-    post is refused: a bare 400, as a refused save is."""
+    """The page offers only **Favourites**, remembered **Displays** and the **Displays** each fits, so only
+    a stale page or a hand-made post is refused: a bare 400, as a refused save is."""
     harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    workflows.save_settings(harness.modules, rotation_match="exact")
     before = _by_id(harness)
     with serving(harness) as client:
         not_a_favourite = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0003"})
         not_a_display = client.post("/library/show", data={"display": "DISPLAY#GONE", "wallpaper": "wp0002"})
+        does_not_fit = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0002"})
 
-    assert not_a_favourite.status_code == not_a_display.status_code == HTTPStatus.BAD_REQUEST
+    assert [each.status_code for each in (not_a_favourite, not_a_display, does_not_fit)] == [
+        HTTPStatus.BAD_REQUEST
+    ] * 3
+    assert does_not_fit.json() == {"detail": "does_not_fit"}
     assert _by_id(harness) == before
 
 
