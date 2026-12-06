@@ -681,7 +681,8 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     assert """hx-vals='{"display": "DISPLAY#LEFT", "wallpaper": "wp0000"}'""" in tiles["wp0000"]
     cards = _cards(_map_of(page))
     assert [re.findall(r'data-showing="(\w+)"', card) for card in cards.values()] == [["wp0000"]] * 2
-    assert re.findall(r'data-up-next="(\w+)"', cards[LEFT.id]) == ["wp0001"]
+    # The 21:9 wp0001 suits neither 16:9 **Display** under the default **Match**: each walks wp0000 alone.
+    assert re.findall(r'data-up-next="(\w+)"', cards[LEFT.id]) == ["wp0000"]
     assert re.search(r"Up next at <time datetime=\"[^\"]+\">[-\d]+ [:\d]+ UTC</time>", cards[LEFT.id])
     assert ["data-absent" in card for card in cards.values()] == [False, True]
     boxes = re.findall(r"left: ([\d.]+)%; top: ([\d.]+)%;\s+width: ([\d.]+)%; height: ([\d.]+)%", page)
@@ -689,7 +690,7 @@ def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a
     assert "data-show-on" not in off
     off_cards = _cards(_map_of(off))
     assert [re.findall(r'data-showing="(\w+)"', card) for card in off_cards.values()] == [["wp0000"]] * 2
-    assert re.findall(r'data-up-next="(\w+)"', off_cards[LEFT.id]) == ["wp0001"]
+    assert re.findall(r'data-up-next="(\w+)"', off_cards[LEFT.id]) == ["wp0000"]
     assert "Up next once rotation is on" in off_cards[LEFT.id]
     assert "Linked: Date added, every 30 minutes" in off_cards[LEFT.id]
     assert "data-rotation" not in _map_of(off)

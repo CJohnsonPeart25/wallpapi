@@ -335,15 +335,17 @@ class FakeClock:
 class FakeDesktop:
     """A **Desktop** that reports the **Displays** a test attaches and records what it is asked to do.
 
-    `failing` names **Displays** whose show raises `DesktopError`, as a refused COM call does. `shown_any` is
-    set on every show, for the one test that waits on the rotation's thread. `while_showing`, when set, runs
-    once on the next show, for a test that lands a request in the middle of a **tick**.
+    `failing` names **Displays** whose show raises `DesktopError`, as a refused COM call does, and
+    `fit_mode_refused` makes setting the fit mode raise it; `fit_modes` records each set that succeeded.
+    `shown_any` is set on every show, for the one test that waits on the rotation's thread. `while_showing`,
+    when set, runs once on the next show, for a test that lands a request in the middle of a **tick**.
     """
 
     def __init__(self, *displays: Display) -> None:
         self.attached = list(displays)
         self.shown: list[tuple[str, Path]] = []
         self.fit_modes: list[FitMode] = []
+        self.fit_mode_refused = False
         self.failing: set[str] = set()
         self.shown_any = threading.Event()
         self.while_showing: Callable[[], object] | None = None
@@ -352,6 +354,8 @@ class FakeDesktop:
         return tuple(self.attached)
 
     def set_fit_mode(self, mode: FitMode) -> None:
+        if self.fit_mode_refused:
+            raise DesktopError(f"refused to set the fit mode {mode}")
         self.fit_modes.append(mode)
 
     def show(self, display_id: str, path: Path) -> None:

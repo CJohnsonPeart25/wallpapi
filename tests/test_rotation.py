@@ -17,12 +17,13 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import LibraryRig, library_rig
-from tests.fakes import FakeDesktop, FakeLibraryWriter, catalogue_of
+from tests.fakes import FakeDesktop, FakeLibraryWriter, catalogue_of, wallpaper
 from wallpapi import rotation, settings, storage
-from wallpapi.desktop import Display
+from wallpapi.desktop import Display, FitMode
 from wallpapi.model import Verdict
 from wallpapi.taste.match import Match
 from wallpapi.taste.ring import Mode
+from wallpapi.taste.shape import Shape
 
 LEFT = Display(r"\\?\DISPLAY#LEFT", x=-1920, y=0, width=1920, height=1080)
 RIGHT = Display(r"\\?\DISPLAY#RIGHT", x=0, y=0, width=1920, height=1080)
@@ -482,7 +483,7 @@ def test_a_next_that_lands_in_the_middle_of_a_tick_is_not_overwritten_by_it(rig:
     assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0001", "wp0002", "wp0003", "wp0004"]
 
 
-MIDDLE = Display(r"\\?\DISPLAY#MIDDLE", x=1920, y=0, width=1080, height=1920)
+MIDDLE = Display(r"\\?\DISPLAY#MIDDLE", x=1920, y=0, width=2560, height=1440)
 
 
 def test_linked_displays_take_the_linked_interval(rig: RotationRig) -> None:
@@ -733,6 +734,144 @@ def test_an_unlinked_display_saves_its_own_match_and_refuses_one_off_the_list(ri
         reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_match"
     )
     assert _matches(rig) == [(False, Match.ANY_SHAPE), (False, Match.AT_LEAST)]
+
+
+PORTRAIT = Display(r"\\?\DISPLAY#PORTRAIT", x=1920, y=0, width=1080, height=1920)
+
+
+def _portraits(rig: RotationRig, *wallpaper_ids: str) -> None:
+    """Admit 2160x3840 **Wallpapers**, under a portrait **Shape** added to the default one: the default
+    refuses them at admission. Every other **Wallpaper** in the rig is 3840x2160."""
+    portrait_too = (*settings.DEFAULT_SHAPES, Shape(ratios=("9x16",), min_width=1080, min_height=1920))
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, shapes=portrait_too), settings.Settings)
+    rig.library.admit(tuple(wallpaper(each, width=2160, height=3840) for each in wallpaper_ids))
+
+
+def _own_match(rig: RotationRig, display: Display, match: Match) -> None:
+    """An unlinked **Display**'s own **Match**, saved as the page posts it."""
+    with storage.write(rig.library.connection) as write:
+        saved = rig.rotation.save_display(
+            write, display.id, mode="date_added", interval=str(INTERVAL), match=match.value
+        )
+        assert saved is None
+
+
+def test_a_portrait_and_a_landscape_display_walk_different_rings_each_wrapping_in_date_added(
+    rig: RotationRig,
+) -> None:
+    """The default **Match**, same ratio and at least as large, filters each **Display**'s **Favourites**
+    before its ring: the two rings interleave in date added, and neither shows the other's."""
+    rig.desktop.attached[:] = [LEFT, PORTRAIT]
+    _portraits(rig, "pt0001", "pt0002")
+    _favourite(rig, "wp0002", "pt0002", "wp0001", "pt0001")
+
+    _tick(rig)
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0002", "wp0001", "wp0002"]
+    assert _shown(rig, PORTRAIT) == ["pt0002", "pt0001", "pt0002"]
+
+
+def test_an_unlinked_display_walks_by_its_own_match_and_the_linked_ones_by_the_linked_match(
+    rig: RotationRig,
+) -> None:
+    rig.desktop.attached[:] = [LEFT, PORTRAIT]
+    _tick(rig)  # remembers both, with nothing to show yet
+    _portraits(rig, "pt0001")
+    _favourite(rig, "wp0001", "pt0001")
+    rig.save(rotation_match="any_shape")
+    _press(rig, "unlink", PORTRAIT)
+    _own_match(rig, PORTRAIT, Match.AT_LEAST)
+
+    _tick(rig)
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "pt0001", "wp0001"]
+    assert _shown(rig, PORTRAIT) == ["pt0001", "pt0001", "pt0001"]
+
+
+def test_a_picture_that_stops_matching_is_put_back_for_the_walk_which_carries_on_from_it(
+    rig: RotationRig,
+) -> None:
+    """Not back to the oldest: on from where the portrait picture sat, though the **Match** now leaves it
+    out of a landscape **Display**'s ring."""
+    rig.desktop.attached[:] = [LEFT]
+    _portraits(rig, "pt0001")
+    _favourite(rig, "wp0001", "pt0001", "wp0002")
+    rig.save(rotation_match="any_shape")
+    _tick(rig)
+    _next_interval(rig)
+
+    rig.save(rotation_match="at_least")
+    _next_interval(rig)
+    _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "pt0001", "wp0002", "wp0001"]
+
+
+def test_the_fit_mode_is_never_set_while_nothing_is_shown_and_is_set_before_the_first_show(
+    rig: RotationRig,
+) -> None:
+    """The desktop stays exactly as it was until wallpapi shows a **Favourite** (ADR 0037)."""
+    _tick(rig)
+    _favourite(rig, "wp0001", on_disk=False)
+    _next_interval(rig)
+    assert rig.desktop.fit_modes == []
+
+    _favourite(rig, "wp0002")
+    _tick(rig)
+
+    assert rig.desktop.fit_modes == [FitMode.FILL]
+    assert _shown(rig, LEFT) == _shown(rig, RIGHT) == ["wp0002"]
+
+
+def test_a_changed_fit_mode_is_set_on_the_next_tick_with_nothing_due_and_not_again_while_unchanged(
+    rig: RotationRig,
+) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+
+    rig.save(fit_mode="fit")
+    rig.library.clock.advance(1)
+    _tick(rig)
+    rig.library.clock.advance(1)
+    _tick(rig)
+    _next_interval(rig)
+
+    assert rig.desktop.fit_modes == [FitMode.FILL, FitMode.FIT]
+    assert _shown(rig, LEFT) == ["wp0001", "wp0001"]
+
+
+def test_the_fit_mode_is_set_again_when_rotation_is_turned_back_on(rig: RotationRig) -> None:
+    """Rotation off forgets it, so anything that changed it meanwhile is put right."""
+    _favourite(rig, "wp0001")
+    _tick(rig)
+
+    rig.save(rotation="off")
+    _tick(rig)
+    rig.save(rotation="on")
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert rig.desktop.fit_modes == [FitMode.FILL, FitMode.FILL]
+
+
+def test_a_refused_fit_mode_is_tried_again_on_the_next_tick_and_the_show_still_happens(
+    rig: RotationRig,
+) -> None:
+    _favourite(rig, "wp0001")
+    rig.desktop.fit_mode_refused = True
+    _tick(rig)
+    assert (rig.desktop.fit_modes, _shown(rig, LEFT)) == ([], ["wp0001"])
+
+    rig.desktop.fit_mode_refused = False
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert rig.desktop.fit_modes == [FitMode.FILL]
 
 
 def _show_on(rig: RotationRig, display: Display, wallpaper_id: str) -> rotation.ShowRefused | None:
@@ -1100,6 +1239,31 @@ def test_the_map_says_why_a_display_has_nothing_available(
         None,
         unavailable,
     )
+
+
+def test_the_map_says_none_fits_a_display_whose_match_leaves_no_favourite_and_its_up_next_matches(
+    rig: RotationRig,
+) -> None:
+    rig.desktop.attached[:] = [LEFT, PORTRAIT]
+    _portraits(rig, "pt0001")
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    before = _map(rig)
+
+    _favourite(rig, "pt0001")
+    after = _map(rig)
+
+    assert [(each.up_next, each.unavailable) for each in before.values()] == [
+        ("wp0001", None),
+        (None, rotation.Unavailable.NONE_FITS),
+    ]
+    assert [(each.up_next, each.unavailable) for each in after.values()] == [
+        ("wp0001", None),
+        ("pt0001", None),
+    ]
+    portrait = after[PORTRAIT.id]
+    assert portrait.match is Match.AT_LEAST
+    assert (portrait.fits(2160, 3840), portrait.fits(3840, 2160)) == (True, False)
 
 
 def test_the_map_marks_a_display_absent_from_the_last_tick_and_none_while_rotation_is_off(

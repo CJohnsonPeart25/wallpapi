@@ -13,6 +13,12 @@ carries on from where it sat. A **Favourite** is available when its recorded **L
 disk; the walk passes over one that is not, and a **Display** with nothing available keeps what it shows.
 One that has never shown anything stays due every **tick**, so a first **Favourite** starts it at once.
 
+Each **Display**'s **Match** filters the **Favourites** by its size before its ring is built, so a portrait
+and a landscape **Display** walk different rings (ADR 0037). A static **Display** shows its chosen
+**Favourite** whatever its **Match**: the fit was checked when it was chosen. The one fit mode is set on the
+**Desktop** only once wallpapi shows something, and again whenever the setting changes or rotation comes back
+on, so a desktop wallpapi has never shown on is left exactly as it was.
+
 A **Display** is linked or has settings of its own (ADR 0035). Linked, it uses the **Linked settings**, the
 `rotation_mode`, `rotation_interval` and `rotation_paused` settings, and its row holds none of its own. A
 **Display** seen for the first time is linked. Unlinking copies the **Linked settings** into each row, so
@@ -40,12 +46,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from wallpapi import evidence_log, library, settings, storage
-from wallpapi.desktop import Desktop, DesktopError, Display
+from wallpapi.desktop import Desktop, DesktopError, Display, FitMode
 from wallpapi.library import FavouriteFile
 from wallpapi.model import Verdict
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
-from wallpapi.taste.match import Match
+from wallpapi.taste.match import Match, fits
 from wallpapi.taste.ring import Added, Mode, date_added, onward
 
 THREAD_NAME = "wallpapi-rotation"
@@ -79,15 +85,16 @@ class DisplayRow:
 @dataclass(frozen=True, slots=True)
 class _Held:
     """A **Display**'s row as the **tick** reads it: what it shows, with that picture's date added when it was
-    shown, when its next change is due, and its own interval (`None` while linked). `stored_next` is that next
-    change as the row held it when read, for the **tick**'s write to tell whether a request has moved it since
-    (vjs.19); a row the **tick** works out has none."""
+    shown, when its next change is due, and its own interval and **Match** (`None` while linked).
+    `stored_next` is that next change as the row held it when read, for the **tick**'s write to tell whether
+    a request has moved it since (vjs.19); a row the **tick** works out has none."""
 
     current: Added | None
     next_change_at: dt.datetime | None
     stored_next: str | None = None
     own_interval: int | None = None
     static: str | None = None
+    own_match: Match | None = None
 
     def due(self, now: dt.datetime) -> bool:
         if self.current is None:
@@ -115,6 +122,9 @@ class Unavailable(StrEnum):
     NO_FAVOURITES = "no_favourites"
     """Nothing stands at **Favourite**."""
 
+    NONE_FITS = "none_fits"
+    """There are **Favourites**, but none passes this **Display**'s **Match**."""
+
     NOT_IN_LIBRARY = "not_in_library"
     """There are **Favourites**, but no recorded **Library** file of one is on the disk."""
 
@@ -134,7 +144,7 @@ class DisplayState:
     the **Favourites** change first; nothing of it is stored. `next_change_at` is `None` while rotation is
     off, for a paused **Display** that shows a picture, a static one showing its **Favourite**, and one with
     nothing available. One that shows nothing yet changes at the next **tick**, paused or not, so its next
-    change is now."""
+    change is now. `match` is the **Match** in force, its own or the linked one."""
 
     row: DisplayRow
     attached: bool | None
@@ -143,6 +153,17 @@ class DisplayState:
     next_change_at: dt.datetime | None
     unavailable: Unavailable | None
     paused: bool
+    match: Match
+
+    def fits(self, width: int, height: int) -> bool:
+        """Whether a picture of `width` by `height` suits this **Display** under its **Match**."""
+        return fits(
+            self.match,
+            width=width,
+            height=height,
+            display_width=self.row.width,
+            display_height=self.row.height,
+        )
 
 
 class Rotation:
@@ -155,6 +176,9 @@ class Rotation:
         # the first **tick**, or after the **Desktop** refused to list them. Only the rotation's thread asks
         # the **Desktop**, so the Display map reads this instead (ADR 0033, ADR 0036).
         self._attached: frozenset[str] | None = None
+        # The fit mode this `Rotation` last set on the **Desktop**, or `None` while rotation is off and before
+        # it set one. Only the rotation's thread reads or writes it (ADR 0037).
+        self._fit: FitMode | None = None
 
     def display_map(self, connection: sqlite3.Connection) -> tuple[DisplayState, ...]:
         """Every remembered **Display**, in `displays` order, as the Library page maps it."""
@@ -168,13 +192,17 @@ class Rotation:
         return tuple(_state(row, held.get(row.id, _NEW), favourites, now, attached, chosen) for row in rows)
 
     def tick(self, connection: sqlite3.Connection) -> None:
-        """Change every **Display** that is due, together. Never raises for a **Desktop** refusal: that
-        **Display** keeps its row as it was and is tried again on the next **tick**."""
+        """Change every **Display** that is due, together, each to the next available **Favourite** its
+        **Match** allows. Set the fit mode when it is not the one last set, once wallpapi shows something:
+        some attached **Display** shows a picture, or one is about to (ADR 0037). Never raises for a
+        **Desktop** refusal: that **Display** keeps its row as it was, or the fit mode stays unset, and either
+        is tried again on the next **tick**."""
         now = self._clock.now()
         with storage.read(connection):
             chosen = settings.get(connection)
             if not chosen.rotation:
                 self._attached = None
+                self._fit = None
                 return
             held = _held(connection)
         try:
@@ -184,6 +212,8 @@ class Rotation:
             return
         # Replaced whole, never changed in place: a request thread reads it while this one ticks.
         self._attached = frozenset(display.id for display in attached)
+        if any(held.get(display.id, _NEW).current is not None for display in attached):
+            self._set_fit(chosen.fit_mode)
         due = [display for display in attached if held.get(display.id, _NEW).due(now)]
         if not due:
             return
@@ -193,8 +223,11 @@ class Rotation:
             was = held.get(display.id, _NEW)
             interval = dt.timedelta(seconds=was.own_interval or chosen.rotation_interval)
             if was.static is None:
-                picked = _next_available(favourites, was.current)
+                match = was.own_match or chosen.rotation_match
+                matching = _matching(favourites, match, width=display.width, height=display.height)
+                picked = _next_available(matching, was.current)
             else:
+                # The fit was checked when the **Favourite** was chosen for it (ADR 0037).
                 picked = _static_available(favourites, was.static)
             if picked is None:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
@@ -203,6 +236,7 @@ class Rotation:
                     changed[display.id] = _Held(was.current, _following(now, interval))
                 continue
             assert picked.path is not None
+            self._set_fit(chosen.fit_mode)
             try:
                 self._desktop.show(display.id, picked.path)
             except DesktopError:
@@ -215,6 +249,17 @@ class Rotation:
             # Read again inside the write: a Pause that landed while this tick was showing still holds, and
             # so does a Display that was new when read.
             _record(write, attached, held, changed, now, linked_paused=settings.get(write).rotation_paused)
+
+    def _set_fit(self, mode: FitMode) -> None:
+        """Set the fit mode on the **Desktop** unless it is the one last set. A refusal leaves the record as
+        it was, so the next call tries again."""
+        if mode is self._fit:
+            return
+        try:
+            self._desktop.set_fit_mode(mode)
+        except DesktopError:
+            return
+        self._fit = mode
 
     def next_all(self, write: sqlite3.Connection) -> None:
         """Make every **Display** due now. The **tick** shows each its next available picture within a
@@ -400,12 +445,25 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             own_interval=None if row["linked"] else row["interval_seconds"],
             # Static by its **mode**, as the SQL fragments test it; a static row always names its Favourite.
             static=str(row["static_wallpaper_id"]) if row["mode"] == Mode.STATIC.value else None,
+            own_match=None if row["linked"] or row["match_rule"] is None else _match(str(row["match_rule"])),
         )
         for row in connection.execute(
             "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds, "
-            "mode, static_wallpaper_id FROM displays"
+            "mode, static_wallpaper_id, match_rule FROM displays"
         )
     }
+
+
+def _matching(
+    favourites: Sequence[FavouriteFile], match: Match, *, width: int, height: int
+) -> list[FavouriteFile]:
+    """The **Favourites** a **Display** of `width` by `height` walks under `match`, in the order given: the
+    one filter step before any **ring** is built. Day and night (wallpapi-9u1) joins here as a second."""
+    return [
+        each
+        for each in favourites
+        if fits(match, width=each.width, height=each.height, display_width=width, display_height=height)
+    ]
 
 
 def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) -> FavouriteFile | None:
@@ -430,12 +488,21 @@ def _state(
     attached: frozenset[str] | None,
     chosen: Settings,
 ) -> DisplayState:
-    """One **Display** on the map. A static one has nothing up next once it shows its **Favourite**."""
+    """One **Display** on the map. A static one has nothing up next once it shows its **Favourite**. A
+    rotating one walks what its **Match** allows by its remembered size, as the **tick** does."""
     showing = None if was.current is None else was.current.item
     paused = chosen.rotation_paused if row.linked else bool(row.paused)
+    match = row.match or chosen.rotation_match
+    is_attached = _is_attached(row, attached)
     if was.static is None:
-        picked = _next_available(favourites, was.current)
-        unavailable = Unavailable.NO_FAVOURITES if not favourites else Unavailable.NOT_IN_LIBRARY
+        matching = _matching(favourites, match, width=row.width, height=row.height)
+        picked = _next_available(matching, was.current)
+        if not favourites:
+            unavailable = Unavailable.NO_FAVOURITES
+        elif not matching:
+            unavailable = Unavailable.NONE_FITS
+        else:
+            unavailable = Unavailable.NOT_IN_LIBRARY
     else:
         favourite = _static_favourite(favourites, was.static)
         picked = favourite if favourite is not None and _available(favourite) else None
@@ -444,16 +511,16 @@ def _state(
         else:
             unavailable = Unavailable.STATIC_NOT_IN_LIBRARY
         if picked is not None and picked.wallpaper_id == showing:
-            return DisplayState(row, _is_attached(row, attached), showing, None, None, None, paused)
+            return DisplayState(row, is_attached, showing, None, None, None, paused, match)
     if picked is None:
-        return DisplayState(row, _is_attached(row, attached), showing, None, None, unavailable, paused)
+        return DisplayState(row, is_attached, showing, None, None, unavailable, paused, match)
     if not chosen.rotation:
         when = None
     elif was.current is None:
         when = now  # due at every tick, paused or not: `_Held.due`
     else:
         when = None if paused else (was.next_change_at or now)
-    return DisplayState(row, _is_attached(row, attached), showing, picked.wallpaper_id, when, None, paused)
+    return DisplayState(row, is_attached, showing, picked.wallpaper_id, when, None, paused, match)
 
 
 def _is_attached(row: DisplayRow, attached: frozenset[str] | None) -> bool | None:

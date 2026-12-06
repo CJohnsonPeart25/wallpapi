@@ -114,6 +114,8 @@ class HistoryRow:
 
 UNAVAILABLE_WORDS: Final[dict[Unavailable, str]] = {
     Unavailable.NO_FAVOURITES: "No favourites yet. Star a wallpaper in a batch and it starts here.",
+    Unavailable.NONE_FITS: "None of your favourites suits this display's match. Choose a looser match: in "
+    "Settings while it is linked, on this card once unlinked.",
     Unavailable.NOT_IN_LIBRARY: "None of your favourites' files is in the library folder. Download all "
     "favourites in Settings writes them.",
     Unavailable.STATIC_NOT_A_FAVOURITE: "Its picture is no longer a favourite. Show another favourite on it, "
