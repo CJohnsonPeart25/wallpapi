@@ -195,6 +195,7 @@ def make_harness(
         random_source=SeededRandom(seed),
         refill_random_source=SeededRandom(seed),
         lineup_random_source=SeededRandom(seed),
+        rotation_random_source=SeededRandom(seed),
         clock=clock,
         desktop=desktop,
     )

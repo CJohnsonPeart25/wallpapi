@@ -66,7 +66,8 @@ def build_similarity(root: Path, *, read_only: bool = False) -> Embeddings:
 
 def build_modules(home: Path | None = None) -> Modules:
     """The real modules over the real collaborators. The seed is fresh per boot unless `WALLPAPI_SEED` pins
-    it; the Refill draws its own stream from the one after it, and the **Line-up** from the one after that.
+    it; the Refill draws its own stream from the one after it, the **Line-up** from the one after that, and
+    the rotation's random seeds from the next.
     """
     root = wallpapi_home() if home is None else home
     root.mkdir(parents=True, exist_ok=True)
@@ -81,6 +82,7 @@ def build_modules(home: Path | None = None) -> Modules:
         random_source=SeededRandom(seed),
         refill_random_source=SeededRandom(seed + 1),
         lineup_random_source=SeededRandom(seed + 2),
+        rotation_random_source=SeededRandom(seed + 3),
         clock=SystemClock(),
         desktop=platform_desktop(),
     )

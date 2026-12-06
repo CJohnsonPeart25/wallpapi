@@ -20,6 +20,11 @@ class SeededRandom:
         """`k` members of `population` drawn with replacement, as the evaluation's bootstrap resamples."""
         return self._random.choices(population, k=k)
 
+    def seed(self) -> int:
+        """A new seed in `[0, 2**63)`, so SQLite's signed integer holds it: how the rotation starts a random
+        **lap** afresh."""
+        return self._random.getrandbits(63)
+
     def fraction(self) -> float:
         """One number in `[0, 1)`, the primitive the leftover-slot roll is built on."""
         return self._random.random()

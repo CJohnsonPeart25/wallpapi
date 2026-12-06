@@ -49,13 +49,14 @@ def compose(
     random_source: SeededRandom,
     refill_random_source: SeededRandom,
     lineup_random_source: SeededRandom,
+    rotation_random_source: SeededRandom,
     clock: Clock,
     desktop: Desktop,
 ) -> Modules:
     """Open and migrate the database, then build each module with its collaborators. The **Batch** draw,
-    the **Line-up** draw and the Refill get separate random sources, so neither a refill step nor a
-    **Line-up** changes which **Batch** a seed draws. The **Line-up** is ranked by the **Batches**' own
-    ranking, so the two tabs draw from one classification.
+    the **Line-up** draw, the Refill and the rotation get separate random sources, so neither a refill step,
+    a **Line-up** nor a random **lap** changes which **Batch** a seed draws. The **Line-up** is ranked by
+    the **Batches**' own ranking, so the two tabs draw from one classification.
     """
     connect = storage.ThreadConnections(db_path).get
     storage.migrate(connect())
@@ -70,7 +71,7 @@ def compose(
         library=Library(library_writer, clock),
         thumbnails=thumbnails.Thumbnails(thumbnail_dir, wallhaven, clock),
         similarity=similarity,
-        rotation=rotation.Rotation(desktop, clock),
+        rotation=rotation.Rotation(desktop, clock, rotation_random_source),
     )
 
 

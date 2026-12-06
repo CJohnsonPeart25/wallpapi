@@ -23,6 +23,7 @@ from wallpapi.desktop import Display, FitMode
 from wallpapi.model import Verdict
 from wallpapi.taste.match import Match
 from wallpapi.taste.ring import Mode
+from wallpapi.taste.rng import SeededRandom
 from wallpapi.taste.shape import Shape
 
 LEFT = Display(r"\\?\DISPLAY#LEFT", x=-1920, y=0, width=1920, height=1080)
@@ -30,6 +31,9 @@ RIGHT = Display(r"\\?\DISPLAY#RIGHT", x=0, y=0, width=1920, height=1080)
 
 INTERVAL = 30
 """Seconds: one of the listed intervals, so a test can step whole intervals by hand."""
+
+SEED = 7
+"""The rotation's random source's seed: random **laps** are the same on every run."""
 
 
 @dataclass
@@ -41,7 +45,7 @@ class RotationRig:
     desktop: FakeDesktop = field(default_factory=lambda: FakeDesktop(LEFT, RIGHT))
 
     def __post_init__(self) -> None:
-        self.rotation = rotation.Rotation(self.desktop, self.library.clock)
+        self.rotation = rotation.Rotation(self.desktop, self.library.clock, SeededRandom(SEED))
         self.save(library_path=str(self.library.library_path), rotation_interval=str(INTERVAL))
 
     def save(self, **fields: str) -> None:

@@ -52,7 +52,8 @@ from wallpapi.model import Verdict
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
 from wallpapi.taste.match import Match, suits
-from wallpapi.taste.ring import Added, Mode, date_added, onward
+from wallpapi.taste.ring import Added, Mode, Shuffle, date_added, onward
+from wallpapi.taste.rng import SeededRandom
 
 THREAD_NAME = "wallpapi-rotation"
 
@@ -82,12 +83,16 @@ class DisplayRow:
     match: Match | None = None
 
 
+_UNSHUFFLED = Shuffle(seed=0, steps=0)
+"""A row that has never been given a seed: seed 0, and a fresh **lap** from it."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Held:
     """A **Display**'s row as the **tick** reads it: what it shows, with that picture's date added when it was
-    shown, when its next change is due, and its own interval and **Match** (`None` while linked).
-    `stored_next` is that next change as the row held it when read, for the **tick**'s write to tell whether
-    a request has moved it since (vjs.19); a row the **tick** works out has none."""
+    shown, when its next change is due, its own interval, **Match** and **mode** (`None` while linked), and
+    where it is in random. `stored_next` is that next change as the row held it when read, for the **tick**'s
+    write to tell whether a request has moved it since (vjs.19); a row the **tick** works out has none."""
 
     current: Added | None
     next_change_at: dt.datetime | None
@@ -95,6 +100,8 @@ class _Held:
     own_interval: int | None = None
     static: str | None = None
     own_match: Match | None = None
+    own_mode: Mode | None = None
+    shuffle: Shuffle = _UNSHUFFLED
 
     def due(self, now: dt.datetime) -> bool:
         if self.current is None:
@@ -168,9 +175,11 @@ class DisplayState:
 class Rotation:
     """Shows each due **Display** its next available **Favourite**, through the **Desktop**."""
 
-    def __init__(self, desktop: Desktop, clock: Clock) -> None:
+    def __init__(self, desktop: Desktop, clock: Clock, random_source: SeededRandom) -> None:
         self._desktop = desktop
         self._clock = clock
+        # Where a random **lap**'s seed comes from at a start. Only the rotation's thread draws from it.
+        self._random = random_source
         # The ids of the **Displays** the last **tick** saw attached, or `None` while rotation is off, before
         # the first **tick**, or after the **Desktop** refused to list them. Only the rotation's thread asks
         # the **Desktop**, so the Display map reads this instead (ADR 0033, ADR 0036).
@@ -224,16 +233,18 @@ class Rotation:
             if was.static is None:
                 match = was.own_match or chosen.rotation_match
                 matching = _matching(favourites, match, width=display.width, height=display.height)
-                picked = _next_available(matching, was.current)
+                step = _next_available(was.own_mode or chosen.rotation_mode, matching, was)
             else:
                 # Whether it suits was checked when the **Favourite** was chosen for it (ADR 0037).
-                picked = _static_available(favourites, was.static)
-            if picked is None:
+                favourite = _static_available(favourites, was.static)
+                step = None if favourite is None else (favourite, _left_random(was))
+            if step is None:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
                 # never showed anything stays due, so a first **Favourite** shows at once.
                 if was.current is not None:
-                    changed[display.id] = _Held(was.current, _following(now, interval))
+                    changed[display.id] = _Held(was.current, _following(now, interval), shuffle=was.shuffle)
                 continue
+            picked, shuffle = step
             assert picked.path is not None
             self._set_fit(chosen.fit_mode)
             try:
@@ -243,7 +254,7 @@ class Rotation:
             # The write leaves a **Display** static on what it now shows no next change: whether it still is
             # static is read there, as the row stands, not from what this **tick** read before showing.
             shown = Added(picked.wallpaper_id, picked.added_at)
-            changed[display.id] = _Held(shown, _following(now, interval))
+            changed[display.id] = _Held(shown, _following(now, interval), shuffle=shuffle)
         with storage.write(connection) as write:
             # Read again inside the write: a Pause that landed while this tick was showing still holds, and
             # so does a Display that was new when read.
@@ -465,6 +476,7 @@ def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
             # Static by its **mode**, as the SQL fragments test it; a static row always names its Favourite.
             static=str(row["static_wallpaper_id"]) if row["mode"] == Mode.STATIC.value else None,
             own_match=None if row["linked"] or row["match_rule"] is None else _match(str(row["match_rule"])),
+            own_mode=None if row["linked"] or row["mode"] is None else _mode(str(row["mode"])),
         )
         for row in connection.execute(
             "SELECT id, current_wallpaper_id, current_added_at, next_change_at, linked, interval_seconds, "
@@ -485,18 +497,39 @@ def _matching(
     ]
 
 
-def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) -> FavouriteFile | None:
-    """The first available **Favourite** one way round the date added ring from `current`, which is put back
-    in at its own date added if it has left the ring. A file is looked for only as the walk reaches it."""
+def _next_available(
+    mode: Mode, favourites: Sequence[FavouriteFile], was: _Held
+) -> tuple[FavouriteFile, Shuffle] | None:
+    """The first available **Favourite** of `mode`'s walk from what `was` shows, with where the **Display**
+    is in random once it shows it. A file is looked for only as the walk reaches it."""
     by_id = {each.wallpaper_id: each for each in favourites}
-    members = [Added(each.wallpaper_id, each.added_at) for each in favourites]
-    if current is not None and current.item not in by_id:
-        members.append(current)
-    for item in onward(date_added(members), None if current is None else current.item):
+    for item, shuffle in _walk(mode, favourites, was):
         candidate = by_id.get(item)
         if candidate is not None and _available(candidate):
-            return candidate
+            return candidate, shuffle
     return None
+
+
+def _walk(mode: Mode, favourites: Sequence[FavouriteFile], was: _Held) -> tuple[tuple[str, Shuffle], ...]:
+    """Every picture `mode` would show next from what `was` shows, in the order it tries them, each with the
+    `Shuffle` the row holds once it shows it: one branch per **mode**, its builder and place rule from
+    `taste.ring`. Date added puts a picture that has left the ring back in at its own date added, so the walk
+    carries on from where it sat."""
+    current = was.current
+    members = [Added(each.wallpaper_id, each.added_at) for each in favourites]
+    if current is not None and all(each.item != current.item for each in members):
+        members.append(current)
+    left = _left_random(was)
+    return tuple(
+        (item, left) for item in onward(date_added(members), None if current is None else current.item)
+    )
+
+
+def _left_random(was: _Held) -> Shuffle:
+    """Where a **Display** stands in random once another **mode** changes it: its seed kept and no steps, so
+    switched to random it starts a fresh **lap** rather than a stale one from a picture another **mode**
+    chose."""
+    return Shuffle(was.shuffle.seed, 0)
 
 
 def _state(
@@ -515,7 +548,9 @@ def _state(
     is_attached = _is_attached(row, attached)
     if was.static is None:
         matching = _matching(favourites, match, width=row.width, height=row.height)
-        picked = _next_available(matching, was.current)
+        mode = chosen.rotation_mode if row.linked or row.mode is None else row.mode
+        step = _next_available(mode, matching, was)
+        picked = None if step is None else step[0]
         if not favourites:
             unavailable = Unavailable.NO_FAVOURITES
         elif not matching:
