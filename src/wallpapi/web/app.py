@@ -25,12 +25,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.types import Lifespan
 
-from wallpapi import batches, evidence_log, pool, rotation, settings, workflows
+from wallpapi import batches, evidence_log, library, pool, rotation, settings, workflows
 from wallpapi.batches import Batch, BatchUnavailable, SubmissionRefused
 from wallpapi.compose import Modules, background_loops
 from wallpapi.evidence_log import HistoryEntry, HistoryRefused, ResolvedVerdict, Theme
 from wallpapi.lineup import Gauntleted, Lineup, LineupRefused, LineupUnavailable, Ordered, Picked
 from wallpapi.model import Verdict, Wallpaper
+from wallpapi.rotation import DisplayState, Unavailable
 from wallpapi.settings import (
     FORM_FIELDS,
     MAX_FILTER_PIXELS,
@@ -47,6 +48,8 @@ from wallpapi.settings import (
 from wallpapi.taste.gauntlet import GAUNTLET_V1
 from wallpapi.taste.order import ORDER_V1
 from wallpapi.taste.pick import PICK_V1
+from wallpapi.taste.ring import Mode
+from wallpapi.taste.shape import Shape, shape_of
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -107,6 +110,75 @@ class HistoryRow:
     wallpaper: Wallpaper
     resolved: ResolvedVerdict
     latest_at: dt.datetime
+
+
+UNAVAILABLE_WORDS: Final[dict[Unavailable, str]] = {
+    Unavailable.NO_FAVOURITES: "No favourites yet. Star a wallpaper in a batch and it starts here.",
+    Unavailable.NOT_IN_LIBRARY: "None of your favourites' files is in the library folder. Download all "
+    "favourites in Settings writes them.",
+    Unavailable.STATIC_NOT_A_FAVOURITE: "Its picture is no longer a favourite. Show another favourite on it, "
+    "or choose a mode.",
+    Unavailable.STATIC_NOT_IN_LIBRARY: "Its favourite's file is not in the library folder. Download all "
+    "favourites in Settings writes it.",
+}
+"""Why a **Display** has nothing to show next, as its card says it: what to do about it, not only what is
+wrong. Absence is the card's mark, not a reason, and rotation off is said once for the map."""
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryTile:
+    """One **Favourite** on the Library page, with the first of today's **Shapes** it fits, or `None`."""
+
+    wallpaper: Wallpaper
+    added_at: dt.datetime
+    shape: Shape | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Box:
+    """Where one **Display** sits in the map's layout, in percent of the whole desktop's bounds."""
+
+    left: float
+    top: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Layout:
+    """The bounds of every remembered **Display** together, in desktop pixels, which the layout's boxes are
+    percentages of. The desktop's own arrangement, so a **Display** left of the main one sits left."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+
+    @classmethod
+    def of(cls, rows: Sequence[rotation.DisplayRow]) -> _Layout:
+        if not rows:
+            return cls(0, 0, 1, 1)
+        x = min(row.x for row in rows)
+        y = min(row.y for row in rows)
+        right = max(row.x + row.width for row in rows)
+        bottom = max(row.y + row.height for row in rows)
+        return cls(x, y, max(right - x, 1), max(bottom - y, 1))
+
+    def box(self, row: rotation.DisplayRow) -> _Box:
+        return _Box(
+            left=round(100 * (row.x - self.x) / self.width, 2),
+            top=round(100 * (row.y - self.y) / self.height, 2),
+            width=round(100 * row.width / self.width, 2),
+            height=round(100 * row.height / self.height, 2),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _MapDisplay:
+    """One **Display** on the map: its state, and its box in the layout."""
+
+    state: DisplayState
+    box: _Box
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,24 +338,39 @@ def _pool_reset_context(connection: sqlite3.Connection) -> dict[str, object]:
     return {"pool_size": pool.size(connection), "live": batches.live(connection)}
 
 
-def _rotation_context(connection: sqlite3.Connection) -> dict[str, object]:
-    """What the Displays controls show: nothing to press while rotation is off. The Link Displays switch is
-    on while every remembered **Display** is linked, so on with none; each unlinked one has a row."""
+def _map_context(modules: Modules) -> dict[str, object]:
+    """What the Display map shows: nothing to press while rotation is off. The Link Displays switch is on
+    while every remembered **Display** is linked, so on with none; every **Display** has a card."""
+    connection = modules.connect()
     current = settings.get(connection)
-    rows = rotation.displays(connection)
+    states = modules.rotation.display_map(connection)
+    modes = dict(Settings.rotation_mode.choices)
+    intervals = {int(value): label for value, label in Settings.rotation_interval.choices}
+    layout = _Layout.of([state.row for state in states])
     return {
         "rotating": current.rotation,
         "paused": current.rotation_paused,
-        "linked": all(row.linked for row in rows),
-        "unlinked": [row for row in rows if not row.linked],
+        "linked": all(state.row.linked for state in states),
+        "linked_label": f"{modes[current.rotation_mode]}, every {intervals[current.rotation_interval]}",
+        "displays": [_MapDisplay(state, layout.box(state.row)) for state in states],
+        "layout": layout,
+        "mode_labels": {**modes, Mode.STATIC: "Static"},
         "mode_choices": Settings.rotation_mode.choices,
         "interval_choices": Settings.rotation_interval.choices,
+        "interval_labels": intervals,
+        "unavailable_words": UNAVAILABLE_WORDS,
     }
 
 
-def _rotation_controls(request: Request, modules: Modules) -> HTMLResponse:
-    """The Displays controls as they now stand, for a control to swap in over itself."""
-    return templates.TemplateResponse(request, "rotation_controls.html", _rotation_context(modules.connect()))
+def _display_map(request: Request, modules: Modules) -> HTMLResponse:
+    """The Display map as it now stands, for a control to swap in over it."""
+    return templates.TemplateResponse(request, "display_map.html", _map_context(modules))
+
+
+def _fitted(shown: Wallpaper, shapes: Sequence[Shape]) -> Shape | None:
+    """The first **Shape** a **Wallpaper** fits, as `shape_of` counts it, or `None`."""
+    index = shape_of(shown.width, shown.height, shapes)
+    return None if index is None else shapes[index]
 
 
 def _settings_page(
@@ -322,7 +409,6 @@ def _settings_page(
             "deleted": deleted,
             "download": download,
             **_pool_reset_context(connection),
-            **_rotation_context(connection),
         },
         status_code=HTTPStatus.OK if refused is None else HTTPStatus.BAD_REQUEST,
     )
@@ -683,33 +769,61 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
     )
 
 
+@router.get("/library", response_class=HTMLResponse)
+def library_page(request: Request, modules: Wired) -> HTMLResponse:
+    """The Library page: the Display map, then every **Favourite**, newest first, with its **Shape**."""
+    connection = modules.connect()
+    shapes = settings.get(connection).shapes
+    favourites = [
+        LibraryTile(each.wallpaper, each.added_at, _fitted(each.wallpaper, shapes))
+        for each in library.favourites(connection)
+    ]
+    return templates.TemplateResponse(
+        request, "library.html", {"favourites": favourites, **_map_context(modules)}
+    )
+
+
+@router.post("/library/show", response_class=HTMLResponse)
+def show_on_display(
+    request: Request, modules: Wired, display: Annotated[str, Form()], wallpaper: Annotated[str, Form()]
+) -> HTMLResponse:
+    """Show on Display: that **Display** static on that **Favourite**, answering with the map. The page
+    offers only **Favourites** and remembered **Displays**, so a refusal is a bare 400, as a refused save
+    is: a page left open while **History** overturned the **Favourite** can provoke it, and the map it would
+    have answered with says nothing new."""
+    refused = workflows.show_on_display(modules, display, wallpaper)
+    if refused is not None:
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=refused.value)
+    return _display_map(request, modules)
+
+
 @router.post("/rotation/next", response_class=HTMLResponse)
 def next_rotation(request: Request, modules: Wired) -> HTMLResponse:
-    """Next for all **Displays**, answering with the controls in place."""
+    """Next for all **Displays**, answering with the Display map in place."""
     workflows.next_rotation(modules)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/pause", response_class=HTMLResponse)
 def pause_rotation(request: Request, modules: Wired) -> HTMLResponse:
-    """Pause for all **Displays**, answering with the controls, now offering Resume."""
+    """Pause for all **Displays**, answering with the map, now offering Resume."""
     workflows.pause_rotation(modules)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/resume", response_class=HTMLResponse)
 def resume_rotation(request: Request, modules: Wired) -> HTMLResponse:
-    """Resume for all **Displays**, answering with the controls, now offering Pause."""
+    """Resume for all **Displays**, answering with the map, now offering Pause."""
     workflows.resume_rotation(modules)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/link", response_class=HTMLResponse)
 def link_displays(request: Request, modules: Wired, linked: Annotated[str, Form()] = "on") -> HTMLResponse:
-    """The Link Displays switch, answering with the controls: a row per unlinked **Display**, or none.
+    """The Link Displays switch, answering with the map, every card linked or each unlinked.
     Only `off` unlinks; anything else links, as **Displays** are by default."""
     workflows.link_displays(modules, linked != "off")
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/display", response_class=HTMLResponse)
@@ -721,33 +835,49 @@ def save_display(
     interval: Annotated[str, Form()],
 ) -> HTMLResponse:
     """One unlinked **Display**'s own **mode** and interval. The id travels in the form, not the path: a
-    Windows id is a device path. The row offers only the listed choices, so a refusal is a bare 400 in the
-    setting's words."""
+    Windows id is a device path. The card offers only the listed choices, and Static only to a static
+    **Display** as what it already is, so a refusal is a bare 400 in the setting's words. A static one given
+    a rotating **mode** leaves static at the next grid point (ADR 0036)."""
     refused = workflows.save_display(modules, display, mode=mode, interval=interval)
     if refused is not None:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=refused.message)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/display/next", response_class=HTMLResponse)
 def next_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
-    """Next for one unlinked **Display**, answering with the controls."""
+    """Next for one unlinked **Display**, answering with the map."""
     workflows.next_display(modules, display)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/display/pause", response_class=HTMLResponse)
 def pause_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
-    """Pause for one unlinked **Display**, answering with the controls, its row now offering Resume."""
+    """Pause for one unlinked **Display**, answering with the map, its card now offering Resume."""
     workflows.pause_display(modules, display)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
 
 
 @router.post("/rotation/display/resume", response_class=HTMLResponse)
 def resume_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
-    """Resume for one unlinked **Display**, answering with the controls, its row now offering Pause."""
+    """Resume for one unlinked **Display**, answering with the map, its card now offering Pause."""
     workflows.resume_display(modules, display)
-    return _rotation_controls(request, modules)
+    return _display_map(request, modules)
+
+
+@router.post("/rotation/display/unlink", response_class=HTMLResponse)
+def unlink_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
+    """Unlink for one **Display**: a copy of the **Linked settings** of its own, the others left linked;
+    answering with the map, its card now offering its own lists."""
+    workflows.unlink_display(modules, display)
+    return _display_map(request, modules)
+
+
+@router.post("/rotation/display/link", response_class=HTMLResponse)
+def link_display(request: Request, modules: Wired, display: Annotated[str, Form()]) -> HTMLResponse:
+    """Link for one **Display**, static or not: back on the **Linked settings**, answering with the map."""
+    workflows.link_display(modules, display)
+    return _display_map(request, modules)
 
 
 @router.post("/settings/shapes")

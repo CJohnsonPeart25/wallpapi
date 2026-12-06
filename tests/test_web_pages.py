@@ -32,7 +32,7 @@ def test_every_page_loads_only_what_the_app_serves_and_all_of_it_answers(web: We
     files, and the grid script fetches nothing of its own."""
     _, client = web
 
-    bodies = {path: client.get(path).text for path in ("/", "/compare", "/history", "/settings")}
+    bodies = {path: client.get(path).text for path in ("/", "/compare", "/history", "/library", "/settings")}
     loaded = {asset for body in bodies.values() for asset in ASSETS.findall(body)}
     answers = {asset: client.get(asset) for asset in loaded}
 
@@ -522,7 +522,7 @@ def test_a_choice_setting_is_a_list_to_pick_from_with_the_stored_one_chosen(db_p
         pytest.param({"rotation": "off"}, set[str](), id="rotation off"),
     ],
 )
-def test_the_settings_page_offers_next_and_pause_or_resume_while_rotating(
+def test_the_display_map_offers_next_and_pause_or_resume_while_rotating(
     db_path: Path, stored: dict[str, str], offered: set[str]
 ) -> None:
     harness = make_harness(db_path)
@@ -530,24 +530,39 @@ def test_the_settings_page_offers_next_and_pause_or_resume_while_rotating(
         settings.update(write, **stored)
 
     with serving(harness) as client:
-        page = client.get("/settings").text
+        controls = _displays_article(client)
 
-    controls = page.split('<article id="rotation-controls">', 1)[1].split("</article>", 1)[0]
     assert set(re.findall(r"data-rotation-\w+", controls)) == offered
+
+
+def _displays_article(client: TestClient) -> str:
+    """The Display map, as the Library page renders it."""
+    return _map_of(client.get("/library").text)
+
+
+def _map_of(page: str) -> str:
+    return page.split('<article id="display-map">', 1)[1].split("</article>", 1)[0]
+
+
+def _cards(article: str) -> dict[str, str]:
+    """Each **Display**'s card in the map, by id, in the order the page shows them."""
+    return dict(re.findall(r'data-display="([^"]+)"(.*?)</section>', article, flags=re.DOTALL))
+
+
+def _controls(card: str) -> set[str]:
+    return set(re.findall(r"data-rotation-display-\w+", card))
 
 
 LEFT = Display("DISPLAY#LEFT", x=0, y=0, width=1920, height=1080)
 RIGHT = Display("DISPLAY#RIGHT", x=1920, y=0, width=2560, height=1440)
 
 
-def _displays_article(client: TestClient) -> str:
-    page = client.get("/settings").text
-    return page.split('<article id="rotation-controls">', 1)[1].split("</article>", 1)[0]
-
-
-def test_linked_displays_show_the_switch_on_and_unlinked_ones_a_row_each_of_their_own(db_path: Path) -> None:
-    """A row only while unlinked: linked **Displays** move with the controls for all, so a row of theirs
-    would offer controls that do nothing (ADR 0035)."""
+def test_linked_displays_show_the_switch_on_and_an_unlink_each_and_unlinked_ones_their_own_lists(
+    db_path: Path,
+) -> None:
+    """A card for every **Display**, linked or not. A linked one offers only Unlink: it moves with the
+    controls for all, so lists of its own would do nothing (ADR 0035). An unlinked one offers its own lists,
+    Next, Pause or Resume, and Link."""
     harness = make_harness(db_path, displays=(LEFT, RIGHT))
     harness.modules.rotation.tick(harness.connect())
 
@@ -559,18 +574,22 @@ def test_linked_displays_show_the_switch_on_and_unlinked_ones_a_row_each_of_thei
         unlinked = _displays_article(client)
 
     assert re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", linked)
-    assert "data-rotation-display=" not in linked
+    linked_cards = _cards(linked)
+    assert list(linked_cards) == [LEFT.id, RIGHT.id]
+    assert [_controls(card) for card in linked_cards.values()] == [{"data-rotation-display-unlink"}] * 2
+    assert all("Linked: Date added, every 30 minutes" in card for card in linked_cards.values())
+    assert "<select" not in linked
     assert not re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", unlinked)
-    rows = dict(re.findall(r'data-rotation-display="([^"]+)"(.*?)</form>', unlinked, flags=re.DOTALL))
-    assert list(rows) == [LEFT.id, RIGHT.id]
-    assert f'name="display" value="{RIGHT.id}"' in rows[RIGHT.id]
-    assert [re.findall(r'<option value="(\w+)" selected>', row) for row in rows.values()] == [
+    cards = _cards(unlinked)
+    assert list(cards) == [LEFT.id, RIGHT.id]
+    assert f'name="display" value="{RIGHT.id}"' in cards[RIGHT.id]
+    assert [re.findall(r'<option value="(\w+)" selected>', card) for card in cards.values()] == [
         ["date_added", "1800"],
         ["date_added", "60"],
     ]
-    assert [set(re.findall(r"data-rotation-display-\w+", row)) for row in rows.values()] == [
-        {"data-rotation-display-next", "data-rotation-display-pause"},
-        {"data-rotation-display-next", "data-rotation-display-resume"},
+    assert [_controls(card) for card in cards.values()] == [
+        {"data-rotation-display-next", "data-rotation-display-pause", "data-rotation-display-link"},
+        {"data-rotation-display-next", "data-rotation-display-resume", "data-rotation-display-link"},
     ]
 
 
@@ -578,7 +597,8 @@ def test_the_link_switch_is_on_with_no_display_remembered_and_off_while_any_is_u
     db_path: Path,
 ) -> None:
     """On by default (story 44). A **Display** seen for the first time while the others are unlinked comes
-    in linked, so the switch is off with a row for each unlinked one only: switching it on links them all."""
+    in linked, so the switch is off, and its card offers Unlink while the others offer Link: switching the
+    switch on links them all."""
     harness = make_harness(db_path, displays=(LEFT,))
 
     with serving(harness) as client:
@@ -592,7 +612,134 @@ def test_the_link_switch_is_on_with_no_display_remembered_and_off_while_any_is_u
     assert re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", none_remembered)
     assert not re.search(r"<input[^>]*\schecked\s[^>]*data-rotation-link", mixed)
     assert """hx-vals='{"linked": "on"}'""" in mixed
-    assert re.findall(r'data-rotation-display="([^"]+)"', mixed) == [LEFT.id]
+    assert {key: "data-rotation-display-link" in card for key, card in _cards(mixed).items()} == {
+        LEFT.id: True,
+        RIGHT.id: False,
+    }
+    assert _controls(_cards(mixed)[RIGHT.id]) == {"data-rotation-display-unlink"}
+
+
+WIDE = wallpaper("wp0001", width=3440, height=1440)
+
+
+def _library_harness(db_path: Path, tmp_path: Path) -> Harness:
+    """Two **Favourites**, wp0000 and a minute later the 21:9 wp0001, each with its file on the disk, and
+    LEFT and RIGHT showing wp0000, the older."""
+    catalogue = (wallpaper("wp0000"), WIDE, *catalogue_of(24)[2:])
+    harness = make_harness(db_path, catalogue=catalogue, displays=(LEFT, RIGHT))
+    workflows.save_settings(harness.modules, library_path=str(tmp_path / "Library"))
+    judge(harness, wp0000=Verdict.FAVOURITE)
+    harness.clock.advance(60)
+    judge(harness, wp0001=Verdict.FAVOURITE)
+    for written in harness.library.written:
+        written.destination.parent.mkdir(parents=True, exist_ok=True)
+        written.destination.write_bytes(b"jpeg")
+    harness.modules.rotation.tick(harness.connect())
+    return harness
+
+
+def _words(markup: str) -> str:
+    return " ".join(markup.split())
+
+
+def test_the_library_page_lists_each_favourite_newest_first_with_its_shape_and_a_show_on_per_display(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """Its **Shape** is the first of today's it fits, or none. A **Display** the last **tick** did not see is
+    still offered, and marked, because it shows the **Favourite** on its first **tick** back. Nothing is
+    offered while rotation is off (ADR 0036). The map shows what each **Display** shows, what is up next and
+    when, and where each sits on the desktop."""
+    harness = _library_harness(db_path, tmp_path)
+    original = settings.shape_form(harness.connect()).rows[0].original
+    workflows.save_shape(harness.modules, original, ratios="16x9", min_width=2560, min_height=1440)
+    harness.desktop.attached.remove(RIGHT)
+    harness.modules.rotation.tick(harness.connect())
+
+    with serving(harness) as client:
+        page = client.get("/library").text
+        workflows.save_settings(harness.modules, rotation="off")
+        off = client.get("/library").text
+
+    favourites = page.split("<h2>Favourites</h2>", 1)[1].split("</article>", 1)[0]
+    tiles = dict(re.findall(r'data-favourite="(\w+)"(.*?)</li>', favourites, flags=re.DOTALL))
+    assert list(tiles) == ["wp0001", "wp0000"]
+    assert [
+        _words(re.findall(r"<small data-shape>(.*?)</small>", tile, re.DOTALL)[0]) for tile in tiles.values()
+    ] == [
+        "fits none of your shapes",
+        "16x9 from 2560 \N{MULTIPLICATION SIGN} 1440",
+    ]
+    assert [re.findall(r'data-show-on="([^"]+)"', tile) for tile in tiles.values()] == [
+        [LEFT.id, RIGHT.id]
+    ] * 2
+    assert [_words(label) for label in re.findall(r">(Show on [^<]*)</button>", tiles["wp0000"])] == [
+        "Show on 1",
+        "Show on 2 (not attached)",
+    ]
+    assert """hx-vals='{"display": "DISPLAY#LEFT", "wallpaper": "wp0000"}'""" in tiles["wp0000"]
+    cards = _cards(_map_of(page))
+    assert [re.findall(r'data-showing="(\w+)"', card) for card in cards.values()] == [["wp0000"]] * 2
+    assert re.findall(r'data-up-next="(\w+)"', cards[LEFT.id]) == ["wp0001"]
+    assert re.search(r"Up next at <time datetime=\"[^\"]+\">[-\d]+ [:\d]+ UTC</time>", cards[LEFT.id])
+    assert ["data-absent" in card for card in cards.values()] == [False, True]
+    boxes = re.findall(r"left: ([\d.]+)%; top: ([\d.]+)%;\s+width: ([\d.]+)%; height: ([\d.]+)%", page)
+    assert boxes == [("0.0", "0.0", "42.86", "75.0"), ("42.86", "0.0", "57.14", "100.0")]
+    assert "data-show-on" not in off
+
+
+def test_a_static_display_offers_its_mode_list_and_link_and_says_when_its_picture_is_no_longer_a_favourite(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """Static is offered only as what the **Display** already is, beside the rotating **modes** that leave
+    it; the interval rides along hidden, so leaving keeps the pace. No Next and no Pause: a static
+    **Display** never advances (ADR 0036)."""
+    harness = _library_harness(db_path, tmp_path)
+    assert workflows.show_on_display(harness.modules, LEFT.id, WIDE.id) is None
+    harness.modules.rotation.tick(harness.connect())
+
+    with serving(harness) as client:
+        held = _cards(_displays_article(client))[LEFT.id]
+        judge(harness, wp0001=Verdict.LIKE)
+        overturned = _cards(_displays_article(client))[LEFT.id]
+
+    assert "<p data-mode>Static</p>" in held
+    assert re.findall(r'<option value="(\w+)"( selected)?>', held) == [
+        ("static", " selected"),
+        ("date_added", ""),
+    ]
+    assert '<input type="hidden" name="interval" value="1800" />' in held
+    assert _controls(held) == {"data-rotation-display-link"}
+    assert re.findall(r'data-showing="(\w+)"', held) == [WIDE.id]
+    assert "data-up-next" not in held
+    assert "Holds this favourite until you choose a mode or link it." in held
+    assert 'data-unavailable="static_not_a_favourite"' in overturned
+    assert (
+        "Its picture is no longer a favourite. Show another favourite on it, or choose a mode." in overturned
+    )
+
+
+def test_a_display_with_no_favourites_says_how_to_get_one(db_path: Path) -> None:
+    harness = make_harness(db_path, displays=(LEFT,))
+    harness.modules.rotation.tick(harness.connect())
+
+    with serving(harness) as client:
+        card = _cards(_displays_article(client))[LEFT.id]
+
+    assert "Nothing shown yet" in card
+    assert "No favourites yet. Star a wallpaper in a batch and it starts here." in card
+
+
+def test_the_settings_page_points_to_the_library_page_for_the_displays(db_path: Path) -> None:
+    """Each **Display** has one home, so the Settings page keeps only the **Linked settings** (ADR 0036)."""
+    harness = make_harness(db_path, displays=(LEFT,))
+    harness.modules.rotation.tick(harness.connect())
+
+    with serving(harness) as client:
+        page = client.get("/settings").text
+
+    assert 'id="display-map"' not in page
+    assert "data-rotation" not in page
+    assert "Each display, Link displays, Next and Pause are on the Library page." in page
 
 
 def test_the_settings_page_shows_what_is_stored_and_offers_what_can_be_done(

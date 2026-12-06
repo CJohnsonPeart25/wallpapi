@@ -59,7 +59,7 @@ most (invariant 12)."""
 
 @dataclass(frozen=True, slots=True)
 class DisplayRow:
-    """One remembered **Display**, attached or not, as the settings page lists it: its id, last position and
+    """One remembered **Display**, attached or not, as the Display map lists it: its id, last position and
     pixel size, and whether it is linked. Its own **mode**, interval in seconds and paused are `None` while
     it is linked."""
 

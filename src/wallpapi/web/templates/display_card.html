@@ -1,0 +1,148 @@
+{#
+  One remembered **Display**'s card on the Display map: its number, size and place, a mark when the last
+  **tick** did not see it attached, its **mode**, what it shows, what it shows next and when, or why it has
+  nothing to show, and the controls it takes. `state` is a `rotation.DisplayState`, `row` its `DisplayRow`,
+  `number` its place among every remembered **Display**, from 1, as in the layout above the cards and on
+  each Show on button.
+
+  The controls follow what the **Display** is (ADR 0035, ADR 0036):
+  - linked: Unlink, which copies the **Linked settings** into this one alone;
+  - unlinked: its own **mode** and interval lists, Next, Pause or Resume, and Link;
+  - static: its **mode** list, offering Static as the current choice and the rotating **modes** to leave
+    it, and Link. No Next and no Pause, because a static **Display** never advances. Static is never
+    offered to a rotating one: a **Display** becomes static through Show on Display alone.
+
+  The id travels in the form or in `hx-vals`, not the path, because a Windows id is a device path with `\`,
+  `?` and `#` in it; `tojson` escapes it for the attribute. Changing a list saves at once
+  (`hx-trigger="change"` on the form), as there is nothing else to fill in.
+
+  Times are UTC, as **History**'s are, with seconds because an interval can be ten of them.
+#}
+{%- set static = row.mode == "static" %}
+{%- set held = row.paused if not row.linked else paused %}
+{%- set target = {"display": row.id} | tojson %}
+<section class="display-card" data-display="{{ row.id }}">
+  <h3>
+    Display {{ number }}
+    <small>{{ row.width }} × {{ row.height }} at {{ row.x }}, {{ row.y }}</small>
+    {% if state.attached is false %}<mark data-absent>Not attached</mark>{% endif %}
+  </h3>
+  <p data-mode>
+    {%- if row.linked %}Linked: {{ linked_label }}
+    {%- elif static %}Static
+    {%- else %}{{ mode_labels[row.mode] }}, every {{ interval_labels[row.interval] }}
+    {%- endif -%}
+  </p>
+  <div class="display-pictures">
+    <figure>
+      {% if state.showing %}
+        <img src="/thumb/{{ state.showing }}" alt="" loading="lazy" data-showing="{{ state.showing }}" />
+        <figcaption><small>On screen</small></figcaption>
+      {% else %}
+        <figcaption><small>Nothing shown yet</small></figcaption>
+      {% endif %}
+    </figure>
+    {% if state.up_next %}
+      <figure>
+        <img src="/thumb/{{ state.up_next }}" alt="" loading="lazy" data-up-next="{{ state.up_next }}" />
+        <figcaption><small>
+          {%- if state.next_change_at -%}
+            Up next at <time datetime="{{ state.next_change_at.isoformat() }}">
+              {{- state.next_change_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC</time>
+          {%- else -%}
+            Up next once you resume
+          {%- endif -%}
+        </small></figcaption>
+      </figure>
+    {% endif %}
+  </div>
+  {% if state.unavailable %}
+    <p data-unavailable="{{ state.unavailable }}">
+      <small>{{ unavailable_words[state.unavailable] }}</small>
+    </p>
+  {% elif static and not state.up_next %}
+    <p><small>Holds this favourite until you choose a mode or link it.</small></p>
+  {% elif held %}
+    <p><small>Paused: holds its picture.</small></p>
+  {% endif %}
+  {% if row.linked %}
+    <button
+      type="button"
+      class="outline secondary"
+      hx-post="/rotation/display/unlink"
+      hx-vals='{{ target }}'
+      hx-target="#display-map"
+      hx-swap="outerHTML"
+      hx-disabled-elt="this"
+      data-rotation-display-unlink
+    >Unlink</button>
+  {% else %}
+    <form hx-post="/rotation/display" hx-trigger="change" hx-target="#display-map" hx-swap="outerHTML">
+      <input type="hidden" name="display" value="{{ row.id }}" />
+      <label for="display-{{ number }}-mode">Mode</label>
+      <select id="display-{{ number }}-mode" name="mode">
+        {%- if static %}
+        <option value="static" selected>{{ mode_labels["static"] }}</option>
+        {%- endif %}
+        {%- for value, label in mode_choices %}
+        <option value="{{ value }}"{% if value == row.mode %} selected{% endif %}>{{ label }}</option>
+        {%- endfor %}
+      </select>
+      {% if static %}
+        <input type="hidden" name="interval" value="{{ row.interval }}" />
+      {% else %}
+        <label for="display-{{ number }}-interval">Change every</label>
+        <select id="display-{{ number }}-interval" name="interval">
+          {%- for value, label in interval_choices %}
+          <option value="{{ value }}"{% if value == row.interval | string %} selected{% endif %}>
+            {{- label -}}
+          </option>
+          {%- endfor %}
+        </select>
+      {% endif %}
+      <div role="group">
+        {% if not static %}
+          <button
+            type="button"
+            class="outline secondary"
+            hx-post="/rotation/display/next"
+            hx-target="#display-map"
+            hx-swap="outerHTML"
+            hx-disabled-elt="this"
+            data-rotation-display-next
+          >Next</button>
+          {% if held %}
+            <button
+              type="button"
+              class="outline secondary"
+              hx-post="/rotation/display/resume"
+              hx-target="#display-map"
+              hx-swap="outerHTML"
+              hx-disabled-elt="this"
+              data-rotation-display-resume
+            >Resume</button>
+          {% else %}
+            <button
+              type="button"
+              class="outline secondary"
+              hx-post="/rotation/display/pause"
+              hx-target="#display-map"
+              hx-swap="outerHTML"
+              hx-disabled-elt="this"
+              data-rotation-display-pause
+            >Pause</button>
+          {% endif %}
+        {% endif %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/display/link"
+          hx-target="#display-map"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-display-link
+        >Link</button>
+      </div>
+    </form>
+  {% endif %}
+</section>

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% set page = "settings" %}
 {#
-  The settings page: the settings form, Next and Pause for the **Displays**, the **Favourites** download, the
-  **Pool reset** and the **Mixes**.
+  The settings page: the settings form, the **Shapes**, the **Favourites** download, the **Pool reset** and
+  the **Mixes**. The **Displays** and their controls are on the Library page (ADR 0036).
 
   The settings form is the settings module's field table, rendered: an <article> per `Section`, with its
   heading and intro when it has them, and `settings_field.html` for each of its fields, all in the order
@@ -11,9 +11,8 @@
 
   A plain form post, not htmx — saving settings changes the whole page's meaning, so there is no fragment
   worth swapping. Unlike submitting a **Batch**, a successful save redirects, because saving the same
-  settings twice is the same settings and a refresh should not be an error. The **Pool reset** section and
-  the Next and Pause controls are the exceptions, htmx that answers in place; `pool_reset.html` and
-  `rotation_controls.html` say why.
+  settings twice is the same settings and a refresh should not be an error. The **Pool reset** section is
+  the exception, htmx that answers in place; `pool_reset.html` says why.
 
   The fields are rendered from whatever the form last carried rather than from storage, so a refused save
   comes back with what the user typed still in it.
@@ -64,8 +63,6 @@
     {% endfor %}
     <button type="submit">Save settings</button>
   </form>
-
-  {% include "rotation_controls.html" %}
 
   {% include "shapes.html" %}
 

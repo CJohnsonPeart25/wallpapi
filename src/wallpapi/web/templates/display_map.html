@@ -1,0 +1,108 @@
+{#
+  The Display map, on the Library page, and what every `/rotation/...` control and Show on Display swap back
+  over it: Next and Pause for all **Displays**, the Link Displays switch, where each remembered **Display**
+  sits, and a card per **Display** (`display_card.html`), linked or not, attached or not (ADR 0036).
+
+  htmx, answering in place, as the **Pool reset** does: pressing one changes nothing else on the page, and a
+  refresh should not offer to press it again. The press only marks the schedules; the rotation's own thread
+  changes the desktop within a second, so the answer says what is now true of the schedule, not what is on
+  screen. Nothing to press while rotation is off.
+
+  The switch posts the state it turns to, `linked=on` or `off`, because an unticked checkbox posts nothing.
+  It shows on while every remembered **Display** is linked (ADR 0035).
+
+  The cards are <section>s, not <article>s: an <article> in an <article> is a Pico card in a card, and the
+  map is one card.
+#}
+<article id="display-map">
+  <h2>Displays</h2>
+  {% if not rotating %}
+    <p><small>Rotation is off, so wallpapi leaves your desktop alone. Turn it on in
+      <a href="/settings">Settings</a> to use Next, Pause and Show on.</small></p>
+  {% else %}
+    <p><small>Next moves every rotating display on to its next favourite within a second. Pause holds the
+      pictures shown until you resume. After Next or Resume, each display changes again with the others, on
+      one shared schedule. A static display holds the favourite you showed on it.</small></p>
+    {#- Unlinked, Resume for one display undoes the pause for all for that one only, so its card says. #}
+    <p>
+      {%- if not paused %}Rotating.
+      {%- elif linked %}Paused: every display holds its picture.
+      {%- else %}Paused. Each display below says whether it holds its picture.
+      {%- endif -%}
+    </p>
+    <div role="group">
+      <button
+        type="button"
+        class="outline secondary"
+        hx-post="/rotation/next"
+        hx-target="#display-map"
+        hx-swap="outerHTML"
+        hx-disabled-elt="this"
+        data-rotation-next
+      >Next</button>
+      {% if paused %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/resume"
+          hx-target="#display-map"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-resume
+        >Resume</button>
+      {% else %}
+        <button
+          type="button"
+          class="outline secondary"
+          hx-post="/rotation/pause"
+          hx-target="#display-map"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-rotation-pause
+        >Pause</button>
+      {% endif %}
+    </div>
+    <label>
+      <input
+        type="checkbox"
+        role="switch"
+        hx-post="/rotation/link"
+        hx-vals='{"linked": "{{ "off" if linked else "on" }}"}'
+        hx-target="#display-map"
+        hx-swap="outerHTML"
+        {% if linked %}checked{% endif %}
+        data-rotation-link
+      />
+      Link displays
+    </label>
+    <p><small>Linked, a display uses the mode and interval in Settings: {{ linked_label }}. Unlinked, it has
+      its own, and its own Next, Pause and Resume. Unlink or Link one display on its card.</small></p>
+    {% if displays %}
+      {#- Where each display sits, as the desktop arranges them: one box per display, numbered as its card. #}
+      <div
+        class="display-layout"
+        style="aspect-ratio: {{ layout.width }} / {{ layout.height }}"
+        aria-hidden="true"
+      >
+        {%- for display in displays %}
+        <div
+          class="display-box"
+          style="left: {{ display.box.left }}%; top: {{ display.box.top }}%;
+            width: {{ display.box.width }}%; height: {{ display.box.height }}%"
+          {% if display.state.attached is false %}data-absent{% endif %}
+        >{{ loop.index }}</div>
+        {%- endfor %}
+      </div>
+      <div class="display-cards">
+        {% for display in displays %}
+          {% set state = display.state %}
+          {% set row = state.row %}
+          {% set number = loop.index %}
+          {% include "display_card.html" %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p>No display seen yet. The first one appears within a second of rotation turning on.</p>
+    {% endif %}
+  {% endif %}
+</article>

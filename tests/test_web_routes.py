@@ -38,11 +38,11 @@ Web = tuple[Harness, TestClient]
 
 
 def test_every_page_boots_on_the_shell_and_tiles_come_from_the_cache(web: Web) -> None:
-    """The smoke test across all four pages: a template error in the shell breaks every one at once. A
+    """The smoke test across all five pages: a template error in the shell breaks every one at once. A
     **Batch** and a **Line-up** of tiles are served from `/thumb`, never hotlinked (`thumbnails.py`)."""
     _, client = web
 
-    pages = ("/", "/compare", "/compare?instrument=order", "/history", "/settings")
+    pages = ("/", "/compare", "/compare?instrument=order", "/history", "/library", "/settings")
     responses = {path: client.get(path) for path in pages}
     batch = client.get("/batch").text
     lineup = client.get("/compare/lineup?instrument=pick").text
@@ -51,7 +51,7 @@ def test_every_page_boots_on_the_shell_and_tiles_come_from_the_cache(web: Web) -
     for path, response in responses.items():
         assert response.status_code == HTTPStatus.OK, path
         assert "<nav" in response.text, path
-        for link in ('href="/"', 'href="/compare"', 'href="/history"', 'href="/settings"'):
+        for link in ('href="/"', 'href="/compare"', 'href="/history"', 'href="/library"', 'href="/settings"'):
             assert link in response.text, path
     assert batch.count('data-wallpaper-id="') == 8
     assert batch.count('src="/thumb/') == 8
@@ -1647,7 +1647,7 @@ def _shown(harness: Harness) -> list[str]:
     return [name.split(".")[0] for name in harness.desktop.shown_on(ONE_DISPLAY.id)]
 
 
-def test_next_answers_with_the_controls_and_the_next_tick_moves_the_display_on(
+def test_next_answers_with_the_display_map_and_the_next_tick_moves_the_display_on(
     db_path: Path, tmp_path: Path
 ) -> None:
     """In place, as the **Pool reset** answers. What Next does to the schedule is `test_rotation.py`'s."""
@@ -1657,12 +1657,14 @@ def test_next_answers_with_the_controls_and_the_next_tick_moves_the_display_on(
     _tick(harness)
 
     assert response.status_code == HTTPStatus.OK
-    assert 'id="rotation-controls"' in response.text
+    assert 'id="display-map"' in response.text
     assert "<html" not in response.text
     assert _shown(harness) == ["wp0001", "wp0002"]
 
 
-def test_pause_and_resume_answer_with_the_controls_offering_the_other(db_path: Path, tmp_path: Path) -> None:
+def test_pause_and_resume_answer_with_the_display_map_offering_the_other(
+    db_path: Path, tmp_path: Path
+) -> None:
     harness = _rotating(db_path, tmp_path)
     with serving(harness) as client:
         paused = client.post("/rotation/pause", follow_redirects=False)
@@ -1688,9 +1690,9 @@ def _by_id(harness: Harness) -> dict[str, rotation.DisplayRow]:
     return {row.id: row for row in rotation.displays(harness.connect())}
 
 
-def _row_of(response: str, display: Display) -> str:
-    """The part of the answered article that is that **Display**'s own row."""
-    return response.split(f'data-rotation-display="{display.id}"', 1)[1].split("</form>", 1)[0]
+def _card_of(response: str, display: Display) -> str:
+    """The part of the answered map that is that **Display**'s card."""
+    return response.split(f'data-display="{display.id}"', 1)[1].split("</section>", 1)[0]
 
 
 def test_the_link_switch_unlinks_every_display_and_links_them_again(db_path: Path, tmp_path: Path) -> None:
@@ -1702,12 +1704,15 @@ def test_the_link_switch_unlinks_every_display_and_links_them_again(db_path: Pat
         linked = client.post("/rotation/link", data={"linked": "on"}, follow_redirects=False)
 
     assert unlinked.status_code == linked.status_code == HTTPStatus.OK
-    assert 'id="rotation-controls"' in unlinked.text
+    assert 'id="display-map"' in unlinked.text
     assert "<html" not in unlinked.text
     assert [(row.linked, row.interval) for row in own.values()] == [(False, 1800), (False, 1800)]
-    assert re.findall(r'data-rotation-display="([^"]+)"', unlinked.text) == [LEFT.id, RIGHT.id]
+    assert ["<select" in _card_of(unlinked.text, each) for each in (LEFT, RIGHT)] == [True, True]
     assert all(row.linked for row in _by_id(harness).values())
-    assert "data-rotation-display=" not in linked.text
+    assert ["data-rotation-display-unlink" in _card_of(linked.text, each) for each in (LEFT, RIGHT)] == [
+        True,
+        True,
+    ]
 
 
 def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_theirs(
@@ -1722,8 +1727,8 @@ def test_a_display_saved_on_its_own_takes_that_interval_and_the_others_keep_thei
 
     assert saved.status_code == HTTPStatus.OK
     assert {key: row.interval for key, row in _by_id(harness).items()} == {LEFT.id: 60, RIGHT.id: 1800}
-    assert '<option value="60" selected>' in _row_of(saved.text, LEFT)
-    assert '<option value="1800" selected>' in _row_of(saved.text, RIGHT)
+    assert '<option value="60" selected>' in _card_of(saved.text, LEFT)
+    assert '<option value="1800" selected>' in _card_of(saved.text, RIGHT)
 
 
 def test_a_refused_display_save_says_why_and_writes_nothing(db_path: Path, tmp_path: Path) -> None:
@@ -1753,8 +1758,61 @@ def test_next_pause_and_resume_for_one_display_touch_only_that_one(db_path: Path
 
     assert paused.status_code == resumed.status_code == HTTPStatus.OK
     assert (held[LEFT.id].paused, held[RIGHT.id].paused) == (True, False)
-    assert "data-rotation-display-resume" in _row_of(paused.text, LEFT)
-    assert "data-rotation-display-pause" in _row_of(paused.text, RIGHT)
+    assert "data-rotation-display-resume" in _card_of(paused.text, LEFT)
+    assert "data-rotation-display-pause" in _card_of(paused.text, RIGHT)
     assert [len(harness.desktop.shown_on(each.id)) for each in (LEFT, RIGHT)] == [2, 1]
     assert _by_id(harness)[LEFT.id].paused is False
-    assert "data-rotation-display-pause" in _row_of(resumed.text, LEFT)
+    assert "data-rotation-display-pause" in _card_of(resumed.text, LEFT)
+
+
+# -- Show on Display, and Unlink and Link for one Display ---------------------------------------------
+
+
+def test_show_on_display_answers_with_the_map_and_the_next_tick_shows_that_favourite_there_alone(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """In place, over the map. What static does to the schedule is `test_rotation.py`'s."""
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        shown = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0002"})
+    _tick(harness)
+
+    assert shown.status_code == HTTPStatus.OK
+    assert 'id="display-map"' in shown.text
+    assert "<html" not in shown.text
+    assert "<p data-mode>Static</p>" in _card_of(shown.text, LEFT)
+    assert "data-rotation-display-unlink" in _card_of(shown.text, RIGHT)
+    assert [harness.desktop.shown_on(each.id)[-1].split(".")[0] for each in (LEFT, RIGHT)] == [
+        "wp0002",
+        "wp0001",
+    ]
+
+
+def test_a_refused_show_on_display_answers_400_and_writes_nothing(db_path: Path, tmp_path: Path) -> None:
+    """The page offers only **Favourites** and remembered **Displays**, so only a stale page or a hand-made
+    post is refused: a bare 400, as a refused save is."""
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    before = _by_id(harness)
+    with serving(harness) as client:
+        not_a_favourite = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0003"})
+        not_a_display = client.post("/library/show", data={"display": "DISPLAY#GONE", "wallpaper": "wp0002"})
+
+    assert not_a_favourite.status_code == not_a_display.status_code == HTTPStatus.BAD_REQUEST
+    assert _by_id(harness) == before
+
+
+def test_unlink_and_link_for_one_display_answer_with_the_map_and_leave_the_others_linked(
+    db_path: Path, tmp_path: Path
+) -> None:
+    harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
+    with serving(harness) as client:
+        unlinked = client.post("/rotation/display/unlink", data={"display": LEFT.id})
+        own = _by_id(harness)
+        linked = client.post("/rotation/display/link", data={"display": LEFT.id})
+
+    assert unlinked.status_code == linked.status_code == HTTPStatus.OK
+    assert [(row.linked, row.interval) for row in own.values()] == [(False, 1800), (True, None)]
+    assert "<select" in _card_of(unlinked.text, LEFT)
+    assert "data-rotation-display-unlink" in _card_of(unlinked.text, RIGHT)
+    assert all(row.linked for row in _by_id(harness).values())
+    assert "data-rotation-display-unlink" in _card_of(linked.text, LEFT)

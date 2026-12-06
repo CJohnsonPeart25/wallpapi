@@ -240,7 +240,8 @@ _ROTATION = Section(
     heading="Rotation",
     intro="wallpapi sets each display's wallpaper from your favourites, oldest first, and leaves the desktop "
     "alone until one of them is in the library folder. Turn it off to point Windows' own slideshow at the "
-    "library folder instead; the last wallpapers stay where they are.",
+    "library folder instead; the last wallpapers stay where they are. Each display, Link displays, Next and "
+    "Pause are on the Library page.",
 )
 
 
@@ -754,8 +755,8 @@ class Settings:
         section=_ROTATION,
         label="Change every",
         help="Displays change together on one shared schedule. Linked displays all use this mode and "
-        "interval; an unlinked one has its own, under Displays. A new interval applies after each display's "
-        "next change.",
+        "interval; an unlinked one has its own, on the Library page. A new interval applies after each "
+        "display's next change.",
     )
     rotation_paused = Field(
         default=False,

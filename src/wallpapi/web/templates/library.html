@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set page = "library" %}
+{#
+  The Library page: the Display map, then every **Favourite**, newest first, each with its **Shape** and a
+  Show on button per remembered **Display** (ADR 0036).
+
+  The map comes first because Show on answers by swapping it, and the **Favourites** are unpaged: below a
+  long list the answer would land out of sight. Paging waits until there are enough **Favourites** for it to
+  matter, and the Mosaic grid will lay them out.
+
+  Show on posts the **Display** and the **Favourite**, in `hx-vals` through `tojson` because a Windows id
+  holds `\`. Every **Display** is offered, attached or not: one not attached shows the **Favourite** on its
+  first **tick** back, so its button says so. None while rotation is off, when nothing would show it.
+#}
+{% block title %}wallpapi — library{% endblock %}
+{% block main %}
+  <h1>Library</h1>
+  {% include "display_map.html" %}
+  <article>
+    <h2>Favourites</h2>
+    {% if favourites %}
+      <p><small>{{ favourites | length }} favourite{{ "" if favourites | length == 1 else "s" }}, newest
+        first, each with the first of your shapes it fits. Show one on a display and it stays there until
+        you choose a mode or link that display.</small></p>
+      <ul class="library-grid">
+        {% for favourite in favourites %}
+          {% set shown = favourite.wallpaper %}
+          <li data-favourite="{{ shown.id }}">
+            <img src="/thumb/{{ shown.id }}" alt="" loading="lazy" />
+            <p>
+              <small data-shape>
+                {%- if favourite.shape -%}
+                  {{ favourite.shape.ratios | join(", ") }} from
+                  {{ favourite.shape.min_width }} × {{ favourite.shape.min_height }}
+                {%- else -%}
+                  fits none of your shapes
+                {%- endif -%}
+              </small><br />
+              <small>{{ shown.width }} × {{ shown.height }}, added
+                <time datetime="{{ favourite.added_at.isoformat() }}">
+                  {{- favourite.added_at.strftime("%Y-%m-%d %H:%M") }} UTC</time></small>
+            </p>
+            {% if rotating and displays %}
+              <div class="show-on">
+                {% for display in displays %}
+                  <button
+                    type="button"
+                    class="outline secondary"
+                    hx-post="/library/show"
+                    hx-vals='{{ {"display": display.state.row.id, "wallpaper": shown.id} | tojson }}'
+                    hx-target="#display-map"
+                    hx-swap="outerHTML"
+                    hx-disabled-elt="this"
+                    data-show-on="{{ display.state.row.id }}"
+                  >Show on {{ loop.index }}
+                    {%- if display.state.attached is false %} (not attached){% endif %}</button>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>No favourites yet. <a href="/">Star a wallpaper in a batch</a> and it will appear here.</p>
+    {% endif %}
+  </article>
+{% endblock %}
