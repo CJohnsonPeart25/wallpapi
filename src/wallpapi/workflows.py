@@ -16,13 +16,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from wallpapi import batches, evidence_log, lineup, pool, rotation, settings, storage, thumbnails
+from wallpapi import batches, evidence_log, lineup, pool, settings, storage, thumbnails
 from wallpapi.batches import Batch, SubmissionRefused, Submitted
 from wallpapi.compose import Modules
 from wallpapi.evidence_log import HistoryEntry, HistoryRefused, Theme
 from wallpapi.library import FavouriteDownload
 from wallpapi.lineup import Gauntleted, Lineup, LineupRefused, Ordered, Picked
 from wallpapi.model import Mix, Verdict
+from wallpapi.rotation import ShowRefused
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.thumbnails import ThumbnailEviction
 
@@ -261,7 +262,7 @@ def link_displays(modules: Modules, linked: bool) -> None:
 def save_display(modules: Modules, display_id: str, *, mode: str, interval: str) -> SettingsRefused | None:
     """One unlinked **Display**'s own **mode** and interval, or why not."""
     with storage.write(modules.connect()) as write:
-        return rotation.save_display(write, display_id, mode=mode, interval=interval)
+        return modules.rotation.save_display(write, display_id, mode=mode, interval=interval)
 
 
 def next_display(modules: Modules, display_id: str) -> None:
@@ -280,6 +281,24 @@ def resume_display(modules: Modules, display_id: str) -> None:
     """Resume for one unlinked **Display**."""
     with storage.write(modules.connect()) as write:
         modules.rotation.resume_display(write, display_id)
+
+
+def unlink_display(modules: Modules, display_id: str) -> None:
+    """Unlink for one **Display**: a copy of the **Linked settings** of its own."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.unlink_display(write, display_id)
+
+
+def link_display(modules: Modules, display_id: str) -> None:
+    """Link for one **Display**: back on the **Linked settings**."""
+    with storage.write(modules.connect()) as write:
+        modules.rotation.link_display(write, display_id)
+
+
+def show_on_display(modules: Modules, display_id: str, wallpaper_id: str) -> ShowRefused | None:
+    """Show on Display: that **Display** static on that **Favourite**, or why not."""
+    with storage.write(modules.connect()) as write:
+        return modules.rotation.show_on_display(write, display_id, wallpaper_id)
 
 
 @dataclass(frozen=True, slots=True)

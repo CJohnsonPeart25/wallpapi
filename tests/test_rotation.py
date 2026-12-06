@@ -131,11 +131,11 @@ def _link(rig: RotationRig) -> None:
 def _own_interval(rig: RotationRig, display: Display, seconds: int) -> None:
     """An unlinked **Display**'s own interval, saved as the page posts it."""
     with storage.write(rig.library.connection) as write:
-        assert rotation.save_display(write, display.id, mode="date_added", interval=str(seconds)) is None
+        assert rig.rotation.save_display(write, display.id, mode="date_added", interval=str(seconds)) is None
 
 
 def _press(rig: RotationRig, control: str, display: Display) -> None:
-    """One **Display**'s Next, Pause or Resume, as the workflow does."""
+    """One **Display**'s Next, Pause, Resume, Unlink or Link, as the workflow does."""
     with storage.write(rig.library.connection) as write:
         getattr(rig.rotation, f"{control}_display")(write, display.id)
 
@@ -679,7 +679,7 @@ def test_an_unlinked_display_refuses_an_interval_off_the_list_and_keeps_its_own(
     _unlink(rig)
 
     with storage.write(rig.library.connection) as write:
-        refused = rotation.save_display(write, LEFT.id, mode="date_added", interval="15")
+        refused = rig.rotation.save_display(write, LEFT.id, mode="date_added", interval="15")
 
     assert refused == settings.SettingsRefused(
         reason=settings.SettingsRefused.Reason.NOT_A_CHOICE, field="rotation_interval"
@@ -820,3 +820,86 @@ def test_show_on_display_that_lands_in_the_middle_of_a_tick_shows_on_the_next(ri
         _next_interval(rig)
 
     assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]
+
+
+def test_unlink_for_one_display_copies_the_linked_settings_into_it_alone(rig: RotationRig) -> None:
+    """Nothing changes on screen; the others stay linked and follow a new linked interval, it keeps its copy
+    (vjs.3 review note 8: a new monitor gets settings of its own without relinking the rest)."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    rig.save(rotation_interval="10")
+    _tick(rig)
+    _to_minute(rig)
+    shown = len(rig.desktop.shown)
+
+    _press(rig, "unlink", LEFT)
+    _tick(rig)
+    assert len(rig.desktop.shown) == shown, "unlinking shows nothing"
+    rig.save(rotation_interval="60")
+
+    # RIGHT's next change stays where the old interval put it, then it is on the minute.
+    assert _changes_over(rig, 20, LEFT, RIGHT) == {10: ["LEFT", "RIGHT"], 20: ["LEFT"]}
+    assert [(row.linked, row.interval) for row in rotation.displays(rig.library.connection)] == [
+        (False, 10),
+        (True, None),
+    ]
+
+
+def test_link_for_one_display_puts_it_alone_back_on_the_linked_settings(rig: RotationRig) -> None:
+    rig.desktop.attached.append(MIDDLE)
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _unlink(rig)
+    _own_interval(rig, LEFT, 10)
+    _own_interval(rig, MIDDLE, 10)
+    rig.save(rotation_interval="60")
+
+    _press(rig, "link", LEFT)
+    _to_minute(rig)
+    _to_minute(rig)
+
+    assert _changes_over(rig, 20, LEFT, MIDDLE, RIGHT) == {10: ["MIDDLE"], 20: ["MIDDLE"]}
+    assert [row.linked for row in rotation.displays(rig.library.connection)] == [True, False, False]
+
+
+def _static_on_left(rig: RotationRig) -> None:
+    """LEFT static on wp0002 and showing it, RIGHT still linked; the clock on a whole minute."""
+    _favourite(rig, "wp0001", "wp0002", "wp0003", "wp0004")
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0002")
+    _to_minute(rig)
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+
+
+def test_choosing_a_rotating_mode_walks_a_static_display_on_from_its_picture_at_the_next_grid_point(
+    rig: RotationRig,
+) -> None:
+    """Leaving static changes no picture at once: the static one stays until the shared schedule, then the
+    walk carries on from where it sits in the ring, on the **Display**'s own interval."""
+    _static_on_left(rig)
+    rig.library.clock.advance(3)
+
+    _own_interval(rig, LEFT, 10)
+
+    assert _changes_over(rig, 17, LEFT) == {7: ["LEFT"], 17: ["LEFT"]}
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003", "wp0004"]
+    assert [row.mode for row in rotation.displays(rig.library.connection)] == [Mode.DATE_ADDED, None]
+
+
+@pytest.mark.parametrize("alone", [True, False], ids=["one", "all"])
+def test_linking_a_static_display_puts_it_back_on_the_linked_settings_at_the_next_grid_point(
+    rig: RotationRig, alone: bool
+) -> None:
+    _static_on_left(rig)
+    rig.library.clock.advance(3)
+
+    if alone:
+        _press(rig, "link", LEFT)
+    else:
+        _link(rig)
+
+    assert _changes_over(rig, INTERVAL, LEFT, RIGHT) == {INTERVAL - 3: ["LEFT", "RIGHT"]}
+    assert _shown(rig, LEFT)[-1] == "wp0003"
+    assert [(row.linked, row.mode) for row in rotation.displays(rig.library.connection)] == [
+        (True, None),
+        (True, None),
+    ]

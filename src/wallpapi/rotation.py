@@ -226,11 +226,39 @@ class Rotation:
     def link_all(self, write: sqlite3.Connection) -> None:
         """Put every unlinked **Display** back on the **Linked settings**, its own cleared. Its schedule takes
         the linked paused: held while the **Linked settings** are paused; given one on the shared schedule if
-        it was paused on its own while they run; otherwise kept, so a different interval applies after its
-        next change, as a new interval does."""
+        it was paused on its own or static while they run; otherwise kept, so a different interval applies
+        after its next change, as a new interval does."""
+        write.execute(_LINK, self._link_values(write))
+
+    def link_display(self, write: sqlite3.Connection, display_id: str) -> None:
+        """Link for one **Display**: back on the **Linked settings** as `link_all` puts every row, the others
+        left as they are. A static one leaves static. A linked one is left alone."""
+        write.execute(f"{_LINK} AND id = ?", (*self._link_values(write), display_id))
+
+    def _link_values(self, write: sqlite3.Connection) -> tuple[int, str]:
+        """`_LINK`'s values: whether the **Linked settings** are paused, and the next point on their shared
+        schedule, for a row that had no next change of its own."""
         linked = settings.get(write)
         resumed = _following(self._clock.now(), dt.timedelta(seconds=linked.rotation_interval))
-        write.execute(_LINK, (int(linked.rotation_paused), iso_utc(resumed)))
+        return int(linked.rotation_paused), iso_utc(resumed)
+
+    def save_display(
+        self, write: sqlite3.Connection, display_id: str, *, mode: str, interval: str
+    ) -> SettingsRefused | None:
+        """An unlinked **Display**'s own **mode** and interval, checked by the same rules as the linked ones,
+        so the choices and their refusals are one table. A refusal writes nothing; a linked **Display** is
+        left alone. Its schedule is left as it is: a new interval applies after its next change. A static one
+        leaves static, its picture kept until the next point on the shared schedule of its interval, from
+        where the walk carries on (ADR 0036)."""
+        chosen_mode = Settings.rotation_mode.parse(mode)
+        if isinstance(chosen_mode, SettingsRefused.Reason):
+            return SettingsRefused(reason=chosen_mode, field=Settings.rotation_mode.key)
+        chosen_interval = Settings.rotation_interval.parse(interval)
+        if isinstance(chosen_interval, SettingsRefused.Reason):
+            return SettingsRefused(reason=chosen_interval, field=Settings.rotation_interval.key)
+        resumed = _following(self._clock.now(), dt.timedelta(seconds=chosen_interval))
+        write.execute(_SAVE_DISPLAY, (iso_utc(resumed), chosen_mode.value, chosen_interval, display_id))
+        return None
 
     def next_display(self, write: sqlite3.Connection, display_id: str) -> None:
         """Next for one unlinked **Display**, as `next_all` for that one alone. A linked one is left alone:
@@ -262,25 +290,6 @@ class Rotation:
         write.execute(
             "UPDATE displays SET paused = 0, next_change_at = ? WHERE id = ?", (resumed, display_id)
         )
-
-
-def save_display(
-    write: sqlite3.Connection, display_id: str, *, mode: str, interval: str
-) -> SettingsRefused | None:
-    """An unlinked **Display**'s own **mode** and interval, checked by the same rules as the linked ones, so
-    the choices and their refusals are one table. A refusal writes nothing; a linked **Display** is left
-    alone. Its schedule is left as it is: a new interval applies after its next change."""
-    chosen_mode = Settings.rotation_mode.parse(mode)
-    if isinstance(chosen_mode, SettingsRefused.Reason):
-        return SettingsRefused(reason=chosen_mode, field=Settings.rotation_mode.key)
-    chosen_interval = Settings.rotation_interval.parse(interval)
-    if isinstance(chosen_interval, SettingsRefused.Reason):
-        return SettingsRefused(reason=chosen_interval, field=Settings.rotation_interval.key)
-    write.execute(
-        "UPDATE displays SET mode = ?, interval_seconds = ? WHERE id = ? AND linked = 0",
-        (chosen_mode.value, chosen_interval, display_id),
-    )
-    return None
 
 
 def displays(connection: sqlite3.Connection) -> tuple[DisplayRow, ...]:
@@ -431,12 +440,27 @@ _LINK = """
 UPDATE displays SET
     next_change_at = CASE
         WHEN ? THEN NULL
-        WHEN paused = 1 AND current_wallpaper_id IS NOT NULL THEN ?
+        WHEN (paused = 1 OR mode IS 'static') AND current_wallpaper_id IS NOT NULL THEN ?
         ELSE next_change_at
     END,
-    linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL
+    linked = 1, mode = NULL, interval_seconds = NULL, paused = NULL, static_wallpaper_id = NULL
 WHERE linked = 0
 """
+"""Unlinked rows back on the **Linked settings**. One that had no next change of its own, paused or static,
+gets the next point on their schedule, unless they are paused."""
+
+
+_SAVE_DISPLAY = """
+UPDATE displays SET
+    next_change_at = CASE
+        WHEN mode IS 'static' AND paused IS NOT 1 AND current_wallpaper_id IS NOT NULL THEN ?
+        ELSE next_change_at
+    END,
+    mode = ?, interval_seconds = ?, static_wallpaper_id = NULL
+WHERE id = ? AND linked = 0
+"""
+"""An unlinked row's own **mode** and interval. A static one leaving static is given the next point on the
+shared schedule, which the caller works out on the new interval; any other keeps its next change."""
 
 
 _UPSERT_DISPLAY = """
