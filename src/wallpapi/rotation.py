@@ -15,15 +15,15 @@ One that has never shown anything stays due every **tick**, so a first **Favouri
 
 Each **Display**'s **Match** filters the **Favourites** by its size before its ring is built, so a portrait
 and a landscape **Display** walk different rings (ADR 0037). A static **Display** shows its chosen
-**Favourite** whatever its **Match**: the fit was checked when it was chosen. The one fit mode is set on the
-**Desktop** only once wallpapi shows something, and again whenever the setting changes or rotation comes back
-on, so a desktop wallpapi has never shown on is left exactly as it was.
+**Favourite** whatever its **Match**: whether it suits was checked when it was chosen. The one fit mode is
+set on the **Desktop** only once wallpapi shows something, and again whenever the setting changes or
+rotation comes back on, so a desktop wallpapi has never shown on is left exactly as it was.
 
 A **Display** is linked or has settings of its own (ADR 0035). Linked, it uses the **Linked settings**, the
-`rotation_mode`, `rotation_interval` and `rotation_paused` settings, and its row holds none of its own. A
-**Display** seen for the first time is linked. Unlinking copies the **Linked settings** into each row, so
-nothing changes on screen; relinking clears them. A **Display** that is not attached is skipped, and its row,
-settings and all, waits for it.
+`rotation_mode`, `rotation_interval`, `rotation_paused` and `rotation_match` settings, and its row holds
+none of its own. A **Display** seen for the first time is linked. Unlinking copies the **Linked settings**
+into each row, so nothing changes on screen; relinking clears them. A **Display** that is not attached is
+skipped, and its row, settings and all, waits for it.
 
 **Next**, **Pause** and Resume act by writing rows, on the caller's write handle: for all **Displays**, or
 for one unlinked **Display**. Next makes a **Display** due at that moment, Pause clears its next change,
@@ -51,7 +51,7 @@ from wallpapi.library import FavouriteFile
 from wallpapi.model import Verdict
 from wallpapi.settings import Settings, SettingsRefused
 from wallpapi.taste.clock import Clock, iso_utc
-from wallpapi.taste.match import Match, fits
+from wallpapi.taste.match import Match, suits
 from wallpapi.taste.ring import Added, Mode, date_added, onward
 
 THREAD_NAME = "wallpapi-rotation"
@@ -114,7 +114,7 @@ class ShowRefused(StrEnum):
     NOT_A_DISPLAY = "not_a_display"
     """No **Display** by that id has ever been seen."""
 
-    DOES_NOT_FIT = "does_not_fit"
+    DOES_NOT_SUIT = "does_not_suit"
     """The **Favourite** does not suit the **Display** under the **Match** in force: a page left open while
     the **Match** changed (ADR 0037)."""
 
@@ -126,8 +126,8 @@ class Unavailable(StrEnum):
     NO_FAVOURITES = "no_favourites"
     """Nothing stands at **Favourite**."""
 
-    NONE_FITS = "none_fits"
-    """There are **Favourites**, but none passes this **Display**'s **Match**."""
+    NONE_SUITS = "none_suits"
+    """There are **Favourites**, but none suits this **Display** under its **Match**."""
 
     NOT_IN_LIBRARY = "not_in_library"
     """There are **Favourites**, but no recorded **Library** file of one is on the disk."""
@@ -159,7 +159,7 @@ class DisplayState:
     paused: bool
     match: Match
 
-    def fits(self, width: int, height: int) -> bool:
+    def suits(self, width: int, height: int) -> bool:
         """Whether a picture of `width` by `height` suits this **Display** under its **Match**, as Show on
         Display checks it."""
         return _suits(self.row, self.match, width, height)
@@ -226,7 +226,7 @@ class Rotation:
                 matching = _matching(favourites, match, width=display.width, height=display.height)
                 picked = _next_available(matching, was.current)
             else:
-                # The fit was checked when the **Favourite** was chosen for it (ADR 0037).
+                # Whether it suits was checked when the **Favourite** was chosen for it (ADR 0037).
                 picked = _static_available(favourites, was.static)
             if picked is None:
                 # Nothing to show: keep what is shown, and look again an interval on. A **Display** that
@@ -313,8 +313,8 @@ class Rotation:
         linked so the others carry on, and due now, so the **tick** shows it within a second. Its own interval
         stays for when it leaves static. Not paused: static never advances anyway, and a paused row would
         never look again for a missing file. One not attached shows it on its first **tick** back. A
-        **Favourite** the **Display** does not fit under the **Match** in force is refused, as the page does
-        not offer it (ADR 0037)."""
+        **Favourite** that does not suit the **Display** under the **Match** in force is refused, as the page
+        does not offer it (ADR 0037)."""
         resolved = evidence_log.resolve(write, [wallpaper_id])[wallpaper_id]
         if resolved.verdict is not Verdict.FAVOURITE:
             return ShowRefused.NOT_A_FAVOURITE
@@ -323,7 +323,7 @@ class Rotation:
             return ShowRefused.NOT_A_DISPLAY
         picture = pool.wallpapers(write, [wallpaper_id])[wallpaper_id]
         if not _suits(row, _in_force(row, settings.get(write)), picture.width, picture.height):
-            return ShowRefused.DOES_NOT_FIT
+            return ShowRefused.DOES_NOT_SUIT
         self.unlink_display(write, display_id)
         write.execute(
             "UPDATE displays SET mode = ?, static_wallpaper_id = ?, paused = 0, next_change_at = ? "
@@ -448,8 +448,9 @@ def _in_force(row: DisplayRow, chosen: Settings) -> Match:
 
 def _suits(row: DisplayRow, match: Match, width: int, height: int) -> bool:
     """Whether a picture of `width` by `height` suits a remembered **Display** under `match`, by the size
-    its row last recorded."""
-    return fits(match, width=width, height=height, display_width=row.width, display_height=row.height)
+    its row last recorded. The **tick** measures an attached **Display** by its size now, so after a
+    resolution change the two disagree until that **tick** records the new size."""
+    return suits(match, width=width, height=height, display_width=row.width, display_height=row.height)
 
 
 def _held(connection: sqlite3.Connection) -> dict[str, _Held]:
@@ -480,7 +481,7 @@ def _matching(
     return [
         each
         for each in favourites
-        if fits(match, width=each.width, height=each.height, display_width=width, display_height=height)
+        if suits(match, width=each.width, height=each.height, display_width=width, display_height=height)
     ]
 
 
@@ -518,7 +519,7 @@ def _state(
         if not favourites:
             unavailable = Unavailable.NO_FAVOURITES
         elif not matching:
-            unavailable = Unavailable.NONE_FITS
+            unavailable = Unavailable.NONE_SUITS
         else:
             unavailable = Unavailable.NOT_IN_LIBRARY
     else:
@@ -681,8 +682,9 @@ UPDATE displays SET
     mode = ?, interval_seconds = ?, match_rule = ?, static_wallpaper_id = NULL
 WHERE id = ? AND linked = 0
 """
-"""An unlinked row's own **mode** and interval. A static one leaving static is given the next point on the
-shared schedule, which the caller works out on the new interval; any other keeps its next change."""
+"""An unlinked row's own **mode**, interval and **Match**. A static one leaving static is given the next
+point on the shared schedule, which the caller works out on the new interval; any other keeps its next
+change."""
 
 
 _UPSERT_DISPLAY = """

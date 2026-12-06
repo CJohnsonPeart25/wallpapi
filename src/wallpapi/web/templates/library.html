@@ -2,16 +2,16 @@
 {% set page = "library" %}
 {#
   The Library page: the Display map, then every **Favourite**, newest first, each with its **Shape**, the
-  remembered **Displays** it fits, and a Show on button for each of those (ADR 0036, ADR 0037).
+  remembered **Displays** it suits, and a Show on button for each of those (ADR 0036, ADR 0037).
 
   The map comes first because Show on answers by swapping it, and the **Favourites** are unpaged: below a
   long list the answer would land out of sight. Paging waits until there are enough **Favourites** for it to
   matter, and the Mosaic grid will lay them out.
 
   Show on posts the **Display** and the **Favourite**, in `hx-vals` through `tojson` because a Windows id
-  holds `\`. Every **Display** it fits is offered, attached or not: one not attached shows the **Favourite**
+  holds `\`. Every **Display** it suits is offered, attached or not: one not attached shows the **Favourite**
   on its first **tick** back, so its button says so. None while rotation is off, when nothing would show
-  it. Which it fits is by each **Display**'s **Match** in force and remembered size, numbered as on the map,
+  it. Which it suits is by each **Display**'s **Match** in force and remembered size, numbered as on the map,
   and said with rotation on or off; Show on refuses the rest, as a page left open could post them.
 #}
 {% block title %}wallpapi — library{% endblock %}
@@ -42,22 +42,22 @@
                 <time datetime="{{ favourite.added_at.isoformat() }}">
                   {{- favourite.added_at.strftime("%Y-%m-%d %H:%M") }} UTC</time></small>
               {%- if displays %}<br />
-                {%- set fits_on = favourite.fits_on %}
-                <small data-fits>
-                  {%- if not fits_on -%}
-                    Fits none of your displays
-                  {%- elif fits_on | length == 1 -%}
-                    Fits display {{ fits_on[0] }}
+                {%- set suits_on = favourite.suits_on %}
+                <small data-suits>
+                  {%- if not suits_on -%}
+                    Suits none of your displays
+                  {%- elif suits_on | length == 1 -%}
+                    Suits display {{ suits_on[0] }}
                   {%- else -%}
-                    Fits displays {{ fits_on[:-1] | join(", ") }} and {{ fits_on[-1] }}
+                    Suits displays {{ suits_on[:-1] | join(", ") }} and {{ suits_on[-1] }}
                   {%- endif -%}
                 </small>
               {%- endif %}
             </p>
-            {% if rotating and favourite.fits_on %}
+            {% if rotating and favourite.suits_on %}
               <div class="show-on">
                 {% for display in displays %}
-                  {% if loop.index in favourite.fits_on %}
+                  {% if loop.index in favourite.suits_on %}
                     <button
                       type="button"
                       class="outline secondary"

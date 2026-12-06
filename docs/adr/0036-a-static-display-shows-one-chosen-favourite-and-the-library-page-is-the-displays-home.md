@@ -7,7 +7,7 @@ Date: 2026-12-06
 Accepted. Builds on ADR 0035: static is a **Display**'s own **mode**, so it lives in the per-Display row that
 ADR added. Departs from the desktop manager spec's "Settings gains ... per-Display settings when unlinked"
 (Cameron's choice, below). Recorded on wallpapi-vjs.4. Amended by ADR 0037: Show on Display is offered,
-and allowed, only on the **Displays** a **Favourite** fits under each one's **Match**.
+and allowed, only on the **Displays** a **Favourite** suits under each one's **Match**.
 
 ## Context
 
@@ -73,7 +73,7 @@ the first **tick**, and after the **Desktop** refuses to list them, it is unknow
   `.display-card`, `.display-pictures`), the positional layout (`.display-layout`, `.display-box`), the
   **Favourites** grid (`.library-grid`) and the Show on buttons (`.show-on`). ADR 0014's own count of pages
   is left to a ticket that owns it.
-- wallpapi-vjs.5's Match narrows the Show on buttons to the **Displays** a **Favourite** fits, and adds a
+- wallpapi-vjs.5's Match narrows the Show on buttons to the **Displays** a **Favourite** suits, and adds a
   reason of its own; the reasons are an enum for that.
 
 ## Alternatives considered

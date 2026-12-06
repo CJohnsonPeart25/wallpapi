@@ -358,7 +358,7 @@ def test_rotation_is_on_by_default_and_intervals_each_divide_the_next() -> None:
 
 
 def test_the_match_is_same_ratio_at_least_as_large_and_the_fit_mode_fill_by_default() -> None:
-    """The spec's defaults: a picture may shrink to fit but never be blown up, and no black bars unless asked
+    """The spec's defaults: a picture may be shrunk but never blown up, and no black bars unless asked
     for. All four of each are offered, in the spec's order."""
     assert settings.seeds()["rotation_match"] == "at_least"
     assert settings.seeds()["fit_mode"] == "fill"

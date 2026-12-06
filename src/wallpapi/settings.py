@@ -783,7 +783,7 @@ class Settings:
         section=_ROTATION,
         label="Match",
         help="Which favourites suit a display, by their size against its own. Same ratio, at least as large "
-        "means a picture can shrink to fit but is never blown up. Linked displays all use this match, "
+        "means a picture can be shrunk but is never blown up. Linked displays all use this match, "
         "each against its own size; an unlinked one has its own, on the Library page.",
     )
     fit_mode = _choice(
@@ -791,7 +791,7 @@ class Settings:
         options=FIT_MODES,
         message="Choose one of the listed fit modes.",
         section=_ROTATION,
-        label="Fit",
+        label="Fit mode",
         help="How every display shows a picture that is not its own shape. Fill crops it to cover the "
         "screen, fit shows all of it with bars, stretch distorts it, centre shows it at its own size.",
     )

@@ -114,7 +114,7 @@ class HistoryRow:
 
 UNAVAILABLE_WORDS: Final[dict[Unavailable, str]] = {
     Unavailable.NO_FAVOURITES: "No favourites yet. Star a wallpaper in a batch and it starts here.",
-    Unavailable.NONE_FITS: "None of your favourites suits this display's match. Choose a looser match: in "
+    Unavailable.NONE_SUITS: "None of your favourites suits this display's match. Choose a looser match: in "
     "Settings while it is linked, on this card once unlinked.",
     Unavailable.NOT_IN_LIBRARY: "None of your favourites' files is in the library folder. Download all "
     "favourites in Settings writes them.",
@@ -135,7 +135,7 @@ class LibraryTile:
     wallpaper: Wallpaper
     added_at: dt.datetime
     shape: Shape | None
-    fits_on: tuple[int, ...]
+    suits_on: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -795,7 +795,7 @@ def reset_pool(request: Request, modules: Wired) -> HTMLResponse:
 @router.get("/library", response_class=HTMLResponse)
 def library_page(request: Request, modules: Wired) -> HTMLResponse:
     """The Library page: the Display map, then every **Favourite**, newest first, with its **Shape** and the
-    **Displays** it fits."""
+    **Displays** it suits."""
     connection = modules.connect()
     shapes = settings.get(connection).shapes
     states = modules.rotation.display_map(connection)
@@ -807,7 +807,7 @@ def library_page(request: Request, modules: Wired) -> HTMLResponse:
             tuple(
                 number
                 for number, state in enumerate(states, start=1)
-                if state.fits(each.wallpaper.width, each.wallpaper.height)
+                if state.suits(each.wallpaper.width, each.wallpaper.height)
             ),
         )
         for each in library.favourites(connection)

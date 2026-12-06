@@ -1796,7 +1796,7 @@ def test_show_on_display_answers_with_the_map_and_the_next_tick_shows_that_favou
 
 
 def test_a_refused_show_on_display_answers_400_and_writes_nothing(db_path: Path, tmp_path: Path) -> None:
-    """The page offers only **Favourites**, remembered **Displays** and the **Displays** each fits, so only
+    """The page offers only **Favourites**, remembered **Displays** and the **Displays** each suits, so only
     a stale page or a hand-made post is refused: a bare 400, as a refused save is."""
     harness = _rotating(db_path, tmp_path, (LEFT, RIGHT))
     workflows.save_settings(harness.modules, rotation_match="exact")
@@ -1804,12 +1804,12 @@ def test_a_refused_show_on_display_answers_400_and_writes_nothing(db_path: Path,
     with serving(harness) as client:
         not_a_favourite = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0003"})
         not_a_display = client.post("/library/show", data={"display": "DISPLAY#GONE", "wallpaper": "wp0002"})
-        does_not_fit = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0002"})
+        does_not_suit = client.post("/library/show", data={"display": LEFT.id, "wallpaper": "wp0002"})
 
-    assert [each.status_code for each in (not_a_favourite, not_a_display, does_not_fit)] == [
+    assert [each.status_code for each in (not_a_favourite, not_a_display, does_not_suit)] == [
         HTTPStatus.BAD_REQUEST
     ] * 3
-    assert does_not_fit.json() == {"detail": "does_not_fit"}
+    assert does_not_suit.json() == {"detail": "does_not_suit"}
     assert _by_id(harness) == before
 
 

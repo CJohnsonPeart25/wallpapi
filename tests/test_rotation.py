@@ -946,7 +946,7 @@ def test_show_on_display_refuses_what_is_not_a_favourite_and_writes_nothing(rig:
     assert [row.linked for row in rotation.displays(rig.library.connection)] == [True, True]
 
 
-def test_show_on_display_refuses_a_favourite_the_display_does_not_fit_by_the_match_in_force(
+def test_show_on_display_refuses_a_favourite_that_does_not_suit_the_display_by_the_match_in_force(
     rig: RotationRig,
 ) -> None:
     """The **Match** in force: the linked one for a linked **Display**, its own once unlinked. A refusal
@@ -960,7 +960,7 @@ def test_show_on_display_refuses_a_favourite_the_display_does_not_fit_by_the_mat
     _press(rig, "unlink", RIGHT)
     _own_match(rig, RIGHT, Match.ANY_SHAPE)
 
-    assert refused == rotation.ShowRefused.DOES_NOT_FIT
+    assert refused == rotation.ShowRefused.DOES_NOT_SUIT
     assert rows == [(True, None), (True, None)]
     assert _show_on(rig, LEFT, "wp0001") is None
     assert _show_on(rig, RIGHT, "pt0001") is None
@@ -1263,7 +1263,7 @@ def test_the_map_says_why_a_display_has_nothing_available(
     )
 
 
-def test_the_map_says_none_fits_a_display_whose_match_leaves_no_favourite_and_its_up_next_matches(
+def test_the_map_says_none_suits_a_display_whose_match_leaves_no_favourite_and_its_up_next_suits(
     rig: RotationRig,
 ) -> None:
     rig.desktop.attached[:] = [LEFT, PORTRAIT]
@@ -1277,7 +1277,7 @@ def test_the_map_says_none_fits_a_display_whose_match_leaves_no_favourite_and_it
 
     assert [(each.up_next, each.unavailable) for each in before.values()] == [
         ("wp0001", None),
-        (None, rotation.Unavailable.NONE_FITS),
+        (None, rotation.Unavailable.NONE_SUITS),
     ]
     assert [(each.up_next, each.unavailable) for each in after.values()] == [
         ("wp0001", None),
@@ -1285,7 +1285,7 @@ def test_the_map_says_none_fits_a_display_whose_match_leaves_no_favourite_and_it
     ]
     portrait = after[PORTRAIT.id]
     assert portrait.match is Match.AT_LEAST
-    assert (portrait.fits(2160, 3840), portrait.fits(3840, 2160)) == (True, False)
+    assert (portrait.suits(2160, 3840), portrait.suits(3840, 2160)) == (True, False)
 
 
 def test_the_map_marks_a_display_absent_from_the_last_tick_and_none_while_rotation_is_off(
