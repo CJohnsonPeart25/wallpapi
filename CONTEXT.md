@@ -311,8 +311,12 @@ Showing the favourites on every display in turn, each display changing every int
 _Avoid_: slideshow, cycle, playlist
 
 **Mode**:
-How a display's ring is ordered. Date added is the first; the ring is rebuilt in its mode whenever the display changes.
+How a display's ring is ordered. Date added is the first; the ring is rebuilt in its mode whenever the display changes. Static is the one mode with no ring: a display's own only, never one of the linked settings.
 _Avoid_: order, sort, strategy
+
+**Static**:
+The mode in which a display shows one chosen favourite and never advances: no ring, no next change, nothing for Next or Pause to do. A display becomes static only by Show on Display, which unlinks that display alone if it was linked, and leaves static by being given another mode, which joins the shared schedule at its next point, or by being linked again. While its favourite is not available, or is no longer a favourite, it keeps what it shows.
+_Avoid_: pinned, fixed, locked, hold
 
 **Ring**:
 The available favourites in a display's mode, walked one way round from the picture it shows and wrapping from the last to the first. Never stored.
@@ -331,7 +335,7 @@ The one moment, about every second, at which the rotation changes every display 
 _Avoid_: timer, poll, interval
 
 **Next**:
-Moving a display on to the following available favourite in its ring now, rather than when its interval comes. Its next change is then the next point on the shared schedule, however soon, so it stays in step with the others. Linked displays move with Next for all; an unlinked display also has a Next of its own. It records nothing in the evidence log.
+Moving a display on to the following available favourite in its ring now, rather than when its interval comes. Its next change is then the next point on the shared schedule, however soon, so it stays in step with the others. Linked displays move with Next for all; an unlinked display also has a Next of its own. A static display has no ring, so Next passes it by. It records nothing in the evidence log.
 _Avoid_: skip (a batch's), advance, shuffle
 
 **Pause**:
@@ -339,7 +343,7 @@ Holding the picture a display shows: a paused display has no next change until R
 _Avoid_: stop, freeze, hold
 
 **Linked settings**:
-The one mode, interval and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once. Unlinking gives each display a copy of the linked settings, so nothing changes on screen; linking again drops each display's own.
+The one mode, interval and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once, and Unlink and Link do the same for one display alone. Unlinking gives a display a copy of the linked settings, so nothing changes on screen; linking again drops its own, static included.
 _Avoid_: global settings, default settings, sync
 
 ### Configuration
