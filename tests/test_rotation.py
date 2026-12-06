@@ -966,6 +966,22 @@ def test_show_on_display_refuses_a_favourite_that_does_not_suit_the_display_by_t
     assert _show_on(rig, RIGHT, "pt0001") is None
 
 
+def test_a_static_display_shows_its_favourite_after_it_stops_suiting_it(rig: RotationRig) -> None:
+    """Whether it suits was checked when it was chosen (ADR 0037): the monitor turned to portrait between
+    Show on and the **tick** leaves the **tick** showing it, and the map gives no reason against it."""
+    _favourite(rig, "wp0001", "wp0002")
+    _tick(rig)
+
+    assert _show_on(rig, LEFT, "wp0002") is None
+    rig.desktop.attached[0] = Display(LEFT.id, x=LEFT.x, y=LEFT.y, width=1080, height=1920)
+    rig.library.clock.advance(1)
+    _tick(rig)
+
+    assert _shown(rig, LEFT) == ["wp0001", "wp0002"]
+    left = _map(rig)[LEFT.id]
+    assert (left.row.width, left.row.height, left.showing, left.unavailable) == (1080, 1920, "wp0002", None)
+
+
 def test_static_on_a_favourite_whose_file_is_missing_keeps_what_it_shows_until_the_file_is_there(
     rig: RotationRig,
 ) -> None:
