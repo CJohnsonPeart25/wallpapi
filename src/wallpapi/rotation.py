@@ -210,9 +210,10 @@ class Rotation:
                 self._desktop.show(display.id, picked.path)
             except DesktopError:
                 continue
+            # The write leaves a **Display** static on what it now shows no next change: whether it still is
+            # static is read there, as the row stands, not from what this **tick** read before showing.
             shown = Added(picked.wallpaper_id, picked.added_at)
-            # A static **Display** showing its **Favourite** has no next change: it never advances.
-            changed[display.id] = _Held(shown, None if was.static else _following(now, interval))
+            changed[display.id] = _Held(shown, _following(now, interval))
         with storage.write(connection) as write:
             # Read again inside the write: a Pause that landed while this tick was showing still holds, and
             # so does a Display that was new when read.
@@ -492,6 +493,7 @@ def _record(
                 None if row.current is None else row.current.item,
                 None if row.current is None else iso_utc(row.current.added_at),
                 int(linked_paused),
+                None if row.current is None else row.current.item,
                 held.get(display_id, _NEW).stored_next,
                 None if row.next_change_at is None else iso_utc(row.next_change_at),
                 display_id,
@@ -507,14 +509,16 @@ UPDATE displays SET
     current_added_at = ?,
     next_change_at = CASE
         WHEN paused = 1 OR (linked = 1 AND ?) THEN NULL
+        WHEN mode IS 'static' AND static_wallpaper_id IS ? THEN NULL
         WHEN next_change_at IS ? THEN ?
         ELSE next_change_at
     END
 WHERE id = ?
 """
 """A changed **Display**'s picture, and its next change: none while it is paused, by its own setting or the
-linked one; else the one the **tick** worked out only if the row still holds the stored text the **tick**
-read. Compare-and-set, so a request committed while the **tick** showed is not overwritten."""
+linked one, or static on the picture it now shows; else the one the **tick** worked out only if the row
+still holds the stored text the **tick** read. Compare-and-set, so a request committed while the **tick**
+showed is not overwritten: a Link or a **mode** that ends static then leaves a real next change."""
 
 
 _SETTLED = "(mode IS 'static' AND current_wallpaper_id IS static_wallpaper_id)"

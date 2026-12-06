@@ -809,18 +809,39 @@ def test_show_on_an_absent_display_shows_on_its_first_tick_back(rig: RotationRig
 
 def test_show_on_display_that_lands_in_the_middle_of_a_tick_shows_on_the_next(rig: RotationRig) -> None:
     """The **tick** that read the row as rotating writes what it showed, and keeps the static row's due
-    moment (vjs.19), so the following **tick** shows the chosen **Favourite**."""
+    moment (vjs.19), so the following **tick** shows the chosen **Favourite**. The Show lands a moment after
+    the grid point, as a real clock's would, so its due moment is not the text the **tick** read."""
     _favourite(rig, "wp0001", "wp0002", "wp0003")
     _tick(rig)
 
-    rig.desktop.while_showing = lambda: _show_on(rig, LEFT, "wp0003")
+    rig.desktop.while_showing = lambda: (rig.library.clock.advance(0.25), _show_on(rig, LEFT, "wp0003"))
     _to_grid(rig)
     rig.library.clock.advance(0.5)
     _tick(rig)
-    for _ in range(2):
-        _next_interval(rig)
 
     assert _shown(rig, LEFT) == ["wp0001", "wp0002", "wp0003"]
+
+
+@pytest.mark.parametrize("leave", ["link", "mode"])
+def test_a_static_display_left_in_the_middle_of_its_first_tick_walks_on(rig: RotationRig, leave: str) -> None:
+    """A **Display** that has shown nothing is made static, and a Link or a rotating **mode** lands while the
+    **tick** shows it its **Favourite**. The **tick**'s write reads the row as it stands then, no longer
+    static, and gives it the next point on the shared schedule, so it walks on rather than stopping there."""
+    _favourite(rig, "wp0001", on_disk=False)
+    _tick(rig)
+    _favourite(rig, "wp0002", "wp0003")
+    _show_on(rig, LEFT, "wp0002")
+
+    if leave == "link":
+        rig.desktop.while_showing = lambda: _press(rig, "link", LEFT)
+    else:
+        rig.desktop.while_showing = lambda: _own_interval(rig, LEFT, INTERVAL)
+    _tick(rig)
+    for _ in range(4):
+        _next_interval(rig)
+
+    assert _shown(rig, LEFT) == ["wp0002", "wp0003", "wp0002", "wp0003", "wp0002"]
+    assert rotation.displays(rig.library.connection)[0].mode != Mode.STATIC
 
 
 def test_unlink_for_one_display_copies_the_linked_settings_into_it_alone(rig: RotationRig) -> None:
