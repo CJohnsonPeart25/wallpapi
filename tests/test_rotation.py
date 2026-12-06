@@ -8,8 +8,9 @@ On a rig, not the harness (invariant 14): the **Library** over the same in-memor
 
 from __future__ import annotations
 
+import datetime as dt
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -903,3 +904,108 @@ def test_linking_a_static_display_puts_it_back_on_the_linked_settings_at_the_nex
         (True, None),
         (True, None),
     ]
+
+
+def _map(rig: RotationRig) -> dict[str, rotation.DisplayState]:
+    """The Display map, by **Display** id."""
+    return {state.row.id: state for state in rig.rotation.display_map(rig.library.connection)}
+
+
+def test_the_map_shows_what_each_display_shows_and_what_the_next_tick_shows_and_when(
+    rig: RotationRig,
+) -> None:
+    """Up next is the walk the **tick** makes, passing over a missing file; when is the shared schedule."""
+    _favourite(rig, "wp0001")
+    _favourite(rig, "wp0002", on_disk=False)
+    _favourite(rig, "wp0003")
+    _tick(rig)
+    grid = rig.library.clock.now() + dt.timedelta(seconds=_seconds_to_grid(rig))
+
+    left = _map(rig)[LEFT.id]
+
+    assert (left.showing, left.up_next, left.next_change_at, left.unavailable) == (
+        "wp0001",
+        "wp0003",
+        grid,
+        None,
+    )
+    _to_grid(rig)
+    assert _shown(rig, LEFT)[-1] == "wp0003"
+
+
+def test_the_map_gives_a_static_a_paused_and_a_linked_paused_display_no_next_change(rig: RotationRig) -> None:
+    rig.desktop.attached.append(MIDDLE)
+    _favourite(rig, "wp0001", "wp0002", "wp0003")
+    _tick(rig)
+    _show_on(rig, LEFT, "wp0003")
+    _press(rig, "unlink", MIDDLE)
+    _press(rig, "pause", MIDDLE)
+    _tick(rig)
+    with storage.write(rig.library.connection) as write:
+        assert isinstance(settings.update(write, rotation_paused="on"), settings.Settings)
+
+    states = _map(rig)
+
+    assert [(states[each.id].up_next, states[each.id].next_change_at) for each in (LEFT, MIDDLE, RIGHT)] == [
+        (None, None),
+        ("wp0002", None),
+        ("wp0002", None),
+    ]
+
+
+def _nothing_left(rig: RotationRig) -> None:
+    rig.judge(Verdict.LIKE, "wp0001")
+
+
+def _file_gone(rig: RotationRig) -> None:
+    for written in rig.writer.written:
+        written.destination.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize(
+    ("static", "change", "unavailable"),
+    [
+        pytest.param(False, _nothing_left, rotation.Unavailable.NO_FAVOURITES, id="no favourites"),
+        pytest.param(False, _file_gone, rotation.Unavailable.NOT_IN_LIBRARY, id="no files"),
+        pytest.param(
+            True, _nothing_left, rotation.Unavailable.STATIC_NOT_A_FAVOURITE, id="static overturned"
+        ),
+        pytest.param(True, _file_gone, rotation.Unavailable.STATIC_NOT_IN_LIBRARY, id="static file missing"),
+    ],
+)
+def test_the_map_says_why_a_display_has_nothing_available(
+    rig: RotationRig, static: bool, change: Callable[[RotationRig], None], unavailable: rotation.Unavailable
+) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    if static:
+        _show_on(rig, LEFT, "wp0001")
+
+    change(rig)
+    left = _map(rig)[LEFT.id]
+
+    assert (left.showing, left.up_next, left.next_change_at, left.unavailable) == (
+        "wp0001",
+        None,
+        None,
+        unavailable,
+    )
+
+
+def test_the_map_marks_a_display_absent_from_the_last_tick_and_none_while_rotation_is_off(
+    rig: RotationRig,
+) -> None:
+    _favourite(rig, "wp0001")
+    _tick(rig)
+    rig.desktop.attached.remove(LEFT)
+    before = {display_id: state.attached for display_id, state in _map(rig).items()}
+
+    _tick(rig)
+    after = {display_id: state.attached for display_id, state in _map(rig).items()}
+    rig.save(rotation="off")
+    _tick(rig)
+    off = {display_id: state.attached for display_id, state in _map(rig).items()}
+
+    assert before == {LEFT.id: True, RIGHT.id: True}
+    assert after == {LEFT.id: False, RIGHT.id: True}
+    assert off == {LEFT.id: None, RIGHT.id: None}, "rotation off asks the Desktop nothing"

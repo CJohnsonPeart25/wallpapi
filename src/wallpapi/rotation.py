@@ -106,12 +106,69 @@ class ShowRefused(StrEnum):
     """No **Display** by that id has ever been seen."""
 
 
+class Unavailable(StrEnum):
+    """Why a **Display** has nothing available to show next, as the Library page says it: worked out on read,
+    never stored. A **Display** with nothing available keeps what it shows."""
+
+    NO_FAVOURITES = "no_favourites"
+    """Nothing stands at **Favourite**."""
+
+    NOT_IN_LIBRARY = "not_in_library"
+    """There are **Favourites**, but no recorded **Library** file of one is on the disk."""
+
+    STATIC_NOT_A_FAVOURITE = "static_not_a_favourite"
+    """A static **Display**'s picture no longer stands at **Favourite**."""
+
+    STATIC_NOT_IN_LIBRARY = "static_not_in_library"
+    """A static **Display**'s **Favourite** has no recorded **Library** file on the disk."""
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayState:
+    """One remembered **Display** on the Display map: its row, whether the last **tick** saw it attached
+    (`None` while that is unknown: rotation off, or no **tick** yet), the picture it shows, the picture its
+    next change shows and when, and why there is none. Up next comes from the walk the **tick** makes, so
+    it is what the next change shows unless the **Favourites** change first; nothing of it is stored.
+    `next_change_at` is `None` for a paused **Display**, a static one showing its **Favourite**, and one with
+    nothing available."""
+
+    row: DisplayRow
+    attached: bool | None
+    showing: str | None
+    up_next: str | None
+    next_change_at: dt.datetime | None
+    unavailable: Unavailable | None
+
+
 class Rotation:
     """Shows each due **Display** its next available **Favourite**, through the **Desktop**."""
 
     def __init__(self, desktop: Desktop, clock: Clock) -> None:
         self._desktop = desktop
         self._clock = clock
+        self._attached: frozenset[str] | None = None
+
+    def attached(self) -> frozenset[str] | None:
+        """The ids of the **Displays** the last **tick** saw attached, or `None` while rotation is off, before
+        the first **tick**, or after the **Desktop** refused to list them. Only the rotation's thread asks
+        the **Desktop**, so a page reads this instead."""
+        return self._attached
+
+    def display_map(self, connection: sqlite3.Connection) -> tuple[DisplayState, ...]:
+        """Every remembered **Display**, in `displays` order, as the Library page maps it."""
+        now = self._clock.now()
+        attached = self._attached
+        with storage.read(connection):
+            chosen = settings.get(connection)
+            rows = displays(connection)
+            held = _held(connection)
+        favourites = library.favourite_files(connection, chosen.library_path)
+        return tuple(
+            _state(
+                row, held.get(row.id, _NEW), favourites, now, attached, linked_paused=chosen.rotation_paused
+            )
+            for row in rows
+        )
 
     def tick(self, connection: sqlite3.Connection) -> None:
         """Change every **Display** that is due, together. Never raises for a **Desktop** refusal: that
@@ -120,12 +177,16 @@ class Rotation:
         with storage.read(connection):
             chosen = settings.get(connection)
             if not chosen.rotation:
+                self._attached = None
                 return
             held = _held(connection)
         try:
             attached = self._desktop.displays()
         except DesktopError:
+            self._attached = None
             return
+        # Replaced whole, never changed in place: a request thread reads it while this one ticks.
+        self._attached = frozenset(display.id for display in attached)
         due = [display for display in attached if held.get(display.id, _NEW).due(now)]
         if not due:
             return
@@ -350,6 +411,39 @@ def _next_available(favourites: Sequence[FavouriteFile], current: Added | None) 
         if candidate is not None and candidate.path is not None and library.on_disk(candidate.path):
             return candidate
     return None
+
+
+def _state(
+    row: DisplayRow,
+    was: _Held,
+    favourites: Sequence[FavouriteFile],
+    now: dt.datetime,
+    attached: frozenset[str] | None,
+    *,
+    linked_paused: bool,
+) -> DisplayState:
+    """One **Display** on the map. A static one has nothing up next once it shows its **Favourite**."""
+    showing = None if was.current is None else was.current.item
+    if was.static is None:
+        picked = _next_available(favourites, was.current)
+        unavailable = Unavailable.NO_FAVOURITES if not favourites else Unavailable.NOT_IN_LIBRARY
+    else:
+        picked = _static_available(favourites, was.static)
+        if any(each.wallpaper_id == was.static for each in favourites):
+            unavailable = Unavailable.STATIC_NOT_IN_LIBRARY
+        else:
+            unavailable = Unavailable.STATIC_NOT_A_FAVOURITE
+        if picked is not None and picked.wallpaper_id == showing:
+            return DisplayState(row, _is_attached(row, attached), showing, None, None, None)
+    if picked is None:
+        return DisplayState(row, _is_attached(row, attached), showing, None, None, unavailable)
+    paused = linked_paused if row.linked else bool(row.paused)
+    when = None if paused else (was.next_change_at or now)
+    return DisplayState(row, _is_attached(row, attached), showing, picked.wallpaper_id, when, None)
+
+
+def _is_attached(row: DisplayRow, attached: frozenset[str] | None) -> bool | None:
+    return None if attached is None else row.id in attached
 
 
 def _static_available(favourites: Sequence[FavouriteFile], wallpaper_id: str) -> FavouriteFile | None:
