@@ -839,8 +839,10 @@ def test_a_changed_fit_mode_is_set_on_the_next_tick_with_nothing_due_and_not_aga
     _tick(rig)
     rig.library.clock.advance(1)
     _tick(rig)
+    set_with_nothing_due = list(rig.desktop.fit_modes)
     _next_interval(rig)
 
+    assert set_with_nothing_due == [FitMode.FILL, FitMode.FIT]
     assert rig.desktop.fit_modes == [FitMode.FILL, FitMode.FIT]
     assert _shown(rig, LEFT) == ["wp0001", "wp0001"]
 
