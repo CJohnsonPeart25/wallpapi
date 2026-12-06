@@ -6,7 +6,8 @@ Date: 2026-12-06
 
 Accepted. Builds on ADR 0035: static is a **Display**'s own **mode**, so it lives in the per-Display row that
 ADR added. Departs from the desktop manager spec's "Settings gains ... per-Display settings when unlinked"
-(Cameron's choice, below). Recorded on wallpapi-vjs.4.
+(Cameron's choice, below). Recorded on wallpapi-vjs.4. Amended by ADR 0037: Show on Display is offered,
+and allowed, only on the **Displays** a **Favourite** fits under each one's **Match**.
 
 ## Context
 

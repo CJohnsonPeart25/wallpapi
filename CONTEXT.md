@@ -319,8 +319,16 @@ The mode in which a display shows one chosen favourite and never advances: no ri
 _Avoid_: pinned, fixed, locked, hold
 
 **Ring**:
-The available favourites in a display's mode, walked one way round from the picture it shows and wrapping from the last to the first. Never stored.
+The available favourites a display's match allows, in its mode, walked one way round from the picture it shows and wrapping from the last to the first. Never stored, so two displays of different shapes walk different rings.
 _Avoid_: playlist, queue, list
+
+**Match**:
+Which favourites suit a display, by their size against the display's: exact pixels; same ratio and at least as large, the default; same ratio at any size; or any shape. Same ratio is the band a shape admits by. One of the linked settings, and a display's own once unlinked. A static display shows its chosen favourite whatever its match.
+_Avoid_: fit (the fit mode's), filter (the pool's), compatibility, resolution
+
+**Fit mode**:
+How the operating system shows a picture whose shape is not its display's: fill, fit, stretch or centre. One for every display, as Windows has one, and a setting; wallpapi sets it only once it shows a picture, so a desktop it has never shown on is left as it was.
+_Avoid_: match, scaling, position, style
 
 **Date added**:
 The mode that orders favourites by when each became one: the time of the judgement that decides it, oldest first. Favourites made by one judgement fall in wallpaper order.
@@ -343,15 +351,15 @@ Holding the picture a display shows: a paused display has no next change until R
 _Avoid_: stop, freeze, hold
 
 **Linked settings**:
-The one mode, interval and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once, and Unlink and Link do the same for one display alone. Unlinking gives a display a copy of the linked settings, so nothing changes on screen; linking again drops its own, static included.
+The one mode, interval, match and paused that every linked display uses. A display is linked, as it is when first seen, or has settings of its own; Link Displays links or unlinks every display at once, and Unlink and Link do the same for one display alone. Unlinking gives a display a copy of the linked settings, so nothing changes on screen; linking again drops its own, static included.
 _Avoid_: global settings, default settings, sync
 
 **Display map**:
-Every remembered display, attached or not, as the Library page lays it out: where each sits on the desktop, its mode, what it shows, what it shows next and when, or why it has nothing to show, and the controls that fit it. The one home of every display's controls.
+Every remembered display, attached or not, as the Library page lays it out: where each sits on the desktop, its mode, what it shows, what it shows next and when, or why it has nothing to show, none of the favourites suiting its match among the reasons, and the controls that fit it. The one home of every display's controls.
 _Avoid_: dashboard, display list, monitor panel
 
 **Show on Display**:
-Putting one chosen favourite on one display from the Library page: that display becomes static on it, unlinked alone if it was linked, and shows it within a second, or on its first tick back if it is not attached.
+Putting one chosen favourite on one display from the Library page: that display becomes static on it, unlinked alone if it was linked, and shows it within a second, or on its first tick back if it is not attached. Offered, and allowed, only on the displays whose match the favourite suits.
 _Avoid_: pin, set as wallpaper, apply
 
 ### Configuration
